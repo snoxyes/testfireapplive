@@ -621,6 +621,9 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 .iv-lbl{position:absolute;left:42px;top:50%;transform:translateY(-50%);white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis;
  padding:3px 8px;border-radius:8px;background:rgba(45,10,20,.92);border:1px solid rgba(255,59,92,.55);
  color:#ffe4e6;font:700 11px/1.3 'Inter',system-ui;box-shadow:0 4px 14px rgba(255,45,85,.35);pointer-events:none}
+.iv-pin.old .ring{display:none}
+.iv-pin.old .core{background:#7f1d1d;border-color:#fca5a5;box-shadow:0 0 8px rgba(127,29,29,.7)}
+.iv-lbl.old{background:rgba(30,10,14,.88);border-color:rgba(153,27,27,.55);color:#fca5a5;box-shadow:0 3px 10px rgba(0,0,0,.4)}
 @keyframes radar{0%{transform:scale(.6);opacity:.95}100%{transform:scale(2.2);opacity:0}}
 
 .tt-card{font:12px/1.4 'Inter',system-ui;color:#f8fafc;min-width:170px;max-width:260px;white-space:normal}
@@ -745,8 +748,9 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
             <span>Na mapi:</span>
             <select id="ivAgeSel" style="background:rgba(6,10,17,.85);color:var(--txt);border:1px solid var(--line2);border-radius:7px;padding:3px 6px;font-size:10.5px;outline:none;cursor:pointer">
               <option value="3600">≤ 1 ura</option>
+              <option value="7200" selected>≤ 2 uri</option>
               <option value="10800">≤ 3 ure</option>
-              <option value="21600" selected>≤ 6 ur</option>
+              <option value="21600">≤ 6 ur</option>
               <option value="43200">≤ 12 ur</option>
               <option value="86400">≤ 24 ur</option>
               <option value="0">Vse</option>
@@ -840,7 +844,7 @@ const stLayer = L.layerGroup().addTo(map),
       histLayer = L.layerGroup().addTo(map);
 
 let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
-let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 21600;
+let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 7200;
 let soundOn = false, seenIvIds = null, toastTimer = null;
 const unitPosCache = new Map();
 const layersOn = {units:false, tracks:true, iv:true, stations:false, labels:true};
@@ -1090,10 +1094,11 @@ function renderIv(){
     if(uFilter==='10m' && (a==null || a>600)) continue;
     if(uFilter==='1h' && (a==null || a>3600)) continue;
     const shortTxt = ivShort(it, 36);
-    const lbl = layersOn.labels ? '<div class="iv-lbl" style="max-width:210px">'+esc(shortTxt)+'</div>' : '';
+    const isOld = (a != null && a > 1800);
+    const lbl = layersOn.labels ? '<div class="iv-lbl'+(isOld?' old':'')+'" style="max-width:210px">'+esc(shortTxt)+'</div>' : '';
     const icon = L.divIcon({
       className:'',
-      html:'<div class="iv-wrap"><div class="iv-pin"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div>'+lbl+'</div>',
+      html:'<div class="iv-wrap"><div class="iv-pin'+(isOld?' old':'')+'"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div>'+lbl+'</div>',
       iconSize:[38,38], iconAnchor:[19,19]
     });
     const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(ivShort(it, 65))+'</div>'+
