@@ -164,6 +164,25 @@ def geocode_si(addr):
         GEO_CACHE[key] = (lat, lon)
     return lat, lon
 
+def geocode_from_text(text, dept):
+    """Try extracting an address from dispatch text (e.g. '..., LITIJA, ULICA SOLIDARNOSTI 2') or dept."""
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    cands = []
+    if len(parts) >= 2:
+        cands.append(parts[-2] + ", " + parts[-1])
+        cands.append(parts[-1] + ", " + parts[-2])
+    if parts:
+        cands.append(parts[-1])
+    d_town = re.sub(r"^(PGD|GB|GRC|GRS|PIGD)\s+", "", (dept or "").strip(), flags=re.I).strip()
+    if d_town:
+        cands.append(d_town)
+    for c in cands:
+        if len(c) < 3: continue
+        lat, lon = geocode_si(c)
+        if lat is not None and lon is not None:
+            return lat, lon
+    return None, None
+
 def fetch_interventions(limit=60, real_only=True):
     where = "intervencija<>0"
     if real_only:
@@ -196,14 +215,21 @@ def fetch_interventions(limit=60, real_only=True):
                 if -90 <= fa <= 90 and -180 <= fb <= 180: lat, lon = fa, fb
             except Exception: pass
         naslov_cln = clean(naslov)
+        text_cln = clean(text)
+        dept_cln = clean(dept)
         geocoded = False
         if (lat is None or lon is None) and naslov_cln:
             glat, glon = geocode_si(naslov_cln)
             if glat is not None and glon is not None:
                 lat, lon = glat, glon
                 geocoded = True
-        items.append({"id": _id, "dept": clean(dept), "time": tstr, "te": local_epoch(tstr),
-                      "vrstaAlarma": va, "text": clean(text), "naslov": naslov_cln,
+        if lat is None or lon is None:
+            glat, glon = geocode_from_text(text_cln, dept_cln)
+            if glat is not None and glon is not None:
+                lat, lon = glat, glon
+                geocoded = True
+        items.append({"id": _id, "dept": dept_cln, "time": tstr, "te": local_epoch(tstr),
+                      "vrstaAlarma": va, "text": text_cln, "naslov": naslov_cln,
                       "lat": lat, "lon": lon, "geocoded": geocoded, "cls": _classify(text)})
     if real_only:
         items = [i for i in items if i["cls"] == "real"]
