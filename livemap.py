@@ -1177,17 +1177,7 @@ function renderList(){
         (vPrev ? '<div class="veh-prev">'+vPrev+'</div>' : '')+'</div></div>';
     }).join('') + (arr.length>300 ? '<div id="empty">Prikazanih prvih 300 od '+arr.length+' — zožite iskanje</div>' : '');
 
-    if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
-    $('list').querySelectorAll('[data-pin-iv]').forEach(el => {
-      el.onclick = () => {
-        const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
-        if(!it) return;
-        openIvDetail(it);
-        if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
-      };
-    });
-
-    $('list').querySelectorAll('.row[data-nm]').forEach(el => {
+    $('list').querySelectorAll('.row[data-iv]').forEach(el => {
       el.onclick = () => {
         const nm = el.dataset.nm;
         selectedKey = 'u:'+nm;
@@ -1226,17 +1216,7 @@ function renderList(){
         (it.naslov ? '<div style="color:var(--muted);font-size:11px;margin-top:2px">📍 '+esc(it.naslov)+'</div>' : '')+'</div></div>';
     }).join('');
 
-    if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
-    $('list').querySelectorAll('[data-pin-iv]').forEach(el => {
-      el.onclick = () => {
-        const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
-        if(!it) return;
-        openIvDetail(it);
-        if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
-      };
-    });
-
-    $('list').querySelectorAll('.row[data-nm]').forEach(el => {
+    $('list').querySelectorAll('.row[data-iv]').forEach(el => {
       el.onclick = () => {
         const id = el.dataset.iv;
         selectedKey = TAB+':'+id;
