@@ -136,6 +136,34 @@ def _classify(text):
     if "TEST" in t: return "test"
     return "real"
 
+GEO_LOCK = threading.Lock()
+GEO_CACHE = {}
+
+def geocode_si(addr):
+    """Geocode a Slovenian address via OSM Nominatim with in-memory caching."""
+    q = (addr or "").strip()
+    if not q:
+        return None, None
+    key = q.lower()
+    with GEO_LOCK:
+        if key in GEO_CACHE:
+            return GEO_CACHE[key]
+    lat = lon = None
+    try:
+        url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+            {"format": "json", "limit": 1, "countrycodes": "si", "q": q}
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "FireAppLiveMap/1.0"})
+        body = urllib.request.urlopen(req, timeout=5, context=CTX).read().decode("utf-8", "ignore")
+        arr = json.loads(body) if body.strip() else []
+        if arr:
+            lat, lon = float(arr[0]["lat"]), float(arr[0]["lon"])
+    except Exception:
+        pass
+    with GEO_LOCK:
+        GEO_CACHE[key] = (lat, lon)
+    return lat, lon
+
 def fetch_interventions(limit=60, real_only=True):
     where = "intervencija<>0"
     if real_only:
@@ -167,9 +195,16 @@ def fetch_interventions(limit=60, real_only=True):
                 a, b = coords.split(",")[:2]; fa, fb = float(a), float(b)
                 if -90 <= fa <= 90 and -180 <= fb <= 180: lat, lon = fa, fb
             except Exception: pass
+        naslov_cln = clean(naslov)
+        geocoded = False
+        if (lat is None or lon is None) and naslov_cln:
+            glat, glon = geocode_si(naslov_cln)
+            if glat is not None and glon is not None:
+                lat, lon = glat, glon
+                geocoded = True
         items.append({"id": _id, "dept": clean(dept), "time": tstr, "te": local_epoch(tstr),
-                      "vrstaAlarma": va, "text": clean(text), "naslov": clean(naslov),
-                      "lat": lat, "lon": lon, "cls": _classify(text)})
+                      "vrstaAlarma": va, "text": clean(text), "naslov": naslov_cln,
+                      "lat": lat, "lon": lon, "geocoded": geocoded, "cls": _classify(text)})
     if real_only:
         items = [i for i in items if i["cls"] == "real"]
     return items
@@ -234,7 +269,14 @@ def fresh_snapshot(snap, now=None):
     return out
 
 def merged_interventions(snap, iv_list):
-    """Combine SQLi interventions with tip=='poziv' markers from GPS feeds, deduplicated."""
+    """Combine SQLi interventions with tip=='poziv' markers from GPS feeds, deduplicated.
+    If an intervention has no coordinates, fall back to the department's station location."""
+    st_by_name = {}
+    for d in snap:
+        nm = (d.get("name") or "").strip().lower()
+        st = d.get("st") or []
+        if nm and st:
+            st_by_name[nm] = st[0]
     seen = set()
     out = []
     for it in list(iv_list) + [x for d in snap for x in (d.get("iv") or [])]:
@@ -244,6 +286,16 @@ def merged_interventions(snap, iv_list):
         if k in seen:
             continue
         seen.add(k)
+        if it.get("lat") is None or it.get("lon") is None:
+            dept_str = (it.get("dept") or "").strip().lower()
+            cand = st_by_name.get(dept_str)
+            if not cand and "," in dept_str:
+                for part in dept_str.split(","):
+                    cand = st_by_name.get(part.strip())
+                    if cand: break
+            if cand:
+                it = dict(it)
+                it["lat"] = cand["lat"]; it["lon"] = cand["lon"]; it["approx"] = True
         out.append(it)
     out.sort(key=lambda x: x.get("te") or 0, reverse=True)
     return out
@@ -897,7 +949,7 @@ function openIvDetail(it){
     it.naslov ? '<div><b>Naslov:</b> 📍 '+esc(it.naslov)+'</div>' : '',
     it.time ? '<div><b>Čas poziva:</b> '+esc(it.time)+'</div>' : '',
     it.vrstaAlarma ? '<div><b>Vrsta / Tip:</b> '+esc(it.vrstaAlarma)+'</div>' : '',
-    (it.lat!=null && it.lon!=null) ? '<div><b>Koordinate:</b> '+it.lat.toFixed(5)+', '+it.lon.toFixed(5)+'</div>' : '',
+    (it.lat!=null && it.lon!=null) ? '<div><b>Koordinate:</b> '+it.lat.toFixed(5)+', '+it.lon.toFixed(5)+(it.approx?' <span style="color:#fbbf24">(približna lokacija – gasilski dom)</span>':'')+'</div>' : '',
     it.id ? '<div><b>ID poziva:</b> '+esc(it.id)+'</div>' : ''
   ].filter(Boolean).join('');
   const html = '<div class="d-card"><div class="dc-top">'+badge+'<span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
@@ -1020,7 +1072,8 @@ function renderIv(){
     });
     const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(ivShort(it, 65))+'</div>'+
       '<div class="tt-sub">'+esc(it.dept||'')+(it.time?' · '+esc(it.time):'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
-      (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
+      (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+
+      (it.approx?'<div class="tt-sub" style="color:#fbbf24;margin-top:2px">⚠ Približna lokacija (gasilski dom)</div>':'')+'</div>';
     L.marker([it.lat, it.lon], {icon})
       .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
       .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div class="pm">'+esc(it.dept||'')+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text||'')+'</div>'+(it.naslov?'<div class="pm">'+esc(it.naslov)+'</div>':'')+'<div style="margin-top:6px;color:#ff5c77;font-weight:700">INTERVENCIJA</div></div>')
