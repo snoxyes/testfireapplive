@@ -68,7 +68,7 @@ def norm_dept(i, dep, d):
             try:
                 tip = str(m.get("tip") or "").lower()
                 mid = str(m.get("id") or "")
-                if tip == "poziv" or mid.startswith("p"):
+                if tip == "poziv":
                     txt = clean(m.get("title"))
                     iv.append({"id": mid or f"feed_{i}_{m.get('time','')}",
                                "dept": clean(m.get("drustva")) or dep.get("name", "") or "Intervencija",
@@ -679,10 +679,10 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
       <div class="ctrl-box">
         <div class="ctrl-lbl"><span>Sloji na zemljevidu</span></div>
         <div class="layers-bar">
-          <span class="l-pill on" data-layer="units"><span class="sw" style="background:var(--green)"></span>Enote</span>
+          <span class="l-pill" data-layer="units"><span class="sw" style="background:var(--green)"></span>Enote</span>
           <span class="l-pill on" data-layer="tracks"><span class="sw" style="background:var(--cyan)"></span>Sledi</span>
           <span class="l-pill on" data-layer="iv"><span class="sw" style="background:var(--accent)"></span>Intervencije</span>
-          <span class="l-pill on" data-layer="stations"><span class="sw" style="background:#60a5fa"></span>Domovi</span>
+          <span class="l-pill" data-layer="stations"><span class="sw" style="background:#60a5fa"></span>Domovi</span>
           <span class="l-pill on" data-layer="labels"><span class="sw" style="background:#e2e8f0"></span>Oznake</span>
         </div>
       </div>
@@ -722,11 +722,6 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
     <button class="bm-btn" data-bm="sat">Satelit</button>
     <button class="bm-btn" data-bm="topo">Topo</button>
     <button class="bm-btn on" data-bm="osm">OSM</button>
-  </div>
-
-  <div id="followBanner">
-    <span>Sledenje aktivno</span>
-    <button id="stopFollow">Prekliči</button>
   </div>
 
   <div id="legend">
@@ -770,7 +765,7 @@ let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, 
 let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 21600;
 let soundOn = false, seenIvIds = null, toastTimer = null;
 const unitPosCache = new Map();
-const layersOn = {units:true, tracks:true, iv:true, stations:true, labels:true};
+const layersOn = {units:false, tracks:true, iv:true, stations:false, labels:true};
 
 const $ = id => document.getElementById(id);
 function ageFromTe(te){ if(!te) return null; return Math.max(0, Math.floor(Date.now()/1000 - te)); }
@@ -817,19 +812,13 @@ function showToast(it){
   $('toastBtn').onclick = () => {
     $('toast').classList.remove('show');
     openIvDetail(it);
-    if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+    if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
   };
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 9000);
 }
 
-function setFollow(coords){
-  follow = null;
-  $('followBanner').style.display = 'none';
-}
-$('stopFollow').onclick = () => setFollow(null);
-map.on('dragstart', () => setFollow(null));
 map.on('mousemove', e => { $('coords').textContent = e.latlng.lat.toFixed(4)+', '+e.latlng.lng.toFixed(4); });
 
 function fitSlovenia(){
@@ -919,8 +908,8 @@ function openIvDetail(it){
 }
 
 $('dClose').onclick = () => { $('detail').classList.remove('open'); histLayer.clearLayers(); };
-window._followUnit = (lat, lon) => { setFollow([lat, lon]); map.setView([lat, lon], Math.max(map.getZoom(), 14)); };
-window._jumpTo = (lat, lon, z) => { setFollow(null); map.setView([lat, lon], z||14); };
+window._followUnit = (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 14)); };
+window._jumpTo = (lat, lon, z) => { map.setView([lat, lon], z||14); };
 
 function renderStations(depts){
   if(!layersOn.stations){ stLayer.clearLayers(); stHash=''; return; }
@@ -940,11 +929,15 @@ function renderStations(depts){
 
 function renderUnits(depts){
   unLayer.clearLayers(); trLayer.clearLayers();
+  const maxU = uFilter==='10m' ? 600 : (uFilter==='1h' ? 3600 : MAX_VEHICLE_AGE);
   for(const d of depts){
+    if(uFilter === 'tracks' && !(d.tr && d.tr.some(t=>isFreshVehicle(t.te)))) continue;
     if(layersOn.tracks){
       for(const t of d.tr||[]){
         if(!t.pts||!t.pts.length || !isFreshVehicle(t.te)) continue;
-        const a = ageFromTe(t.te); const col = (a!=null&&a<=600)?'#22c55e':'#38bdf8';
+        const a = ageFromTe(t.te);
+        if((uFilter==='10m'||uFilter==='1h') && (a==null || a>maxU)) continue;
+        const col = (a!=null&&a<=600)?'#22c55e':'#38bdf8';
         L.polyline(t.pts, {renderer:cv, color:col, weight:7, opacity:.16}).addTo(trLayer);
         L.polyline(t.pts, {renderer:cv, color:col, weight:3, opacity:.9}).addTo(trLayer);
         const p = t.pts[t.pts.length-1];
@@ -952,10 +945,11 @@ function renderUnits(depts){
           .bindPopup('<div class="pop"><div class="pt">'+esc(t.title)+'</div><div class="pm">'+esc(d.name)+'</div><div class="pgrid"><span class="tag '+ageCls(a)+'">pred '+ago(a)+'</span><span>Sled</span></div></div>').addTo(trLayer);
       }
     }
-    if(layersOn.units){
+    if(uFilter !== 'tracks'){
       for(const m of d.mk||[]){
         if(!isFreshVehicle(m.te)) continue;
         const a = ageFromTe(m.te), cls = ageCls(a);
+        if((uFilter==='10m'||uFilter==='1h') && (a==null || a>maxU)) continue;
         const uKey = (d.did||d.name)+':'+(m.id||m.title);
         const prev = unitPosCache.get(uKey);
         let spd = (m.speed != null && m.speed !== '') ? Number(m.speed) : null;
@@ -964,6 +958,10 @@ function renderUnits(depts){
           if(distKm > 0.015){
             spd = Math.round(distKm / ((m.te - prev.te) / 3600));
           }
+        }
+        if(!layersOn.units && !(spd != null && !isNaN(spd) && spd > 0)){
+          unitPosCache.set(uKey, {lat:m.lat, lon:m.lon, te:m.te, speed:spd});
+          continue;
         }
         const lblParts = [];
         if(spd != null && !isNaN(spd)) lblParts.push('<span class="sp" style="'+(spd>3?'color:#4ade80;font-weight:800':'')+'">'+esc(spd)+' km/h</span>');
@@ -1011,6 +1009,8 @@ function renderIv(){
     if(!isActiveIv(it)) continue;
     if(it.lat==null||it.lon==null) continue;
     const a = ageFromTe(it.te);
+    if(uFilter==='10m' && (a==null || a>600)) continue;
+    if(uFilter==='1h' && (a==null || a>3600)) continue;
     const shortTxt = ivShort(it, 36);
     const lbl = layersOn.labels ? '<div class="iv-lbl" style="max-width:210px">'+esc(shortTxt)+'</div>' : '';
     const icon = L.divIcon({
@@ -1024,7 +1024,7 @@ function renderIv(){
     L.marker([it.lat, it.lon], {icon})
       .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
       .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div class="pm">'+esc(it.dept||'')+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text||'')+'</div>'+(it.naslov?'<div class="pm">'+esc(it.naslov)+'</div>':'')+'<div style="margin-top:6px;color:#ff5c77;font-weight:700">INTERVENCIJA</div></div>')
-      .on('click', () => { setFollow([it.lat, it.lon]); openIvDetail(it); }).addTo(ivLayer);
+      .on('click', () => { openIvDetail(it); }).addTo(ivLayer);
   }
 }
 
@@ -1099,7 +1099,7 @@ function renderList(){
         const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
         if(!it) return;
         openIvDetail(it);
-        if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+        if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
       };
     });
 
@@ -1113,8 +1113,8 @@ function renderList(){
         if(!d) return;
         openDeptDetail(d);
         const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
-        if(freshMk.length){ const p=[freshMk[0].lat, freshMk[0].lon]; setFollow(p); map.setView(p, 14); }
-        else if(d.st&&d.st.length){ setFollow(null); map.setView([d.st[0].lat, d.st[0].lon], 13); }
+        if(freshMk.length){ const p=[freshMk[0].lat, freshMk[0].lon]; map.setView(p, 14); }
+        else if(d.st&&d.st.length){ map.setView([d.st[0].lat, d.st[0].lon], 13); }
       };
     });
   } else {
@@ -1148,7 +1148,7 @@ function renderList(){
         const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
         if(!it) return;
         openIvDetail(it);
-        if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+        if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
       };
     });
 
@@ -1168,7 +1168,7 @@ function renderList(){
             L.circleMarker(p, {renderer:cv, radius:9, color:'#fbbf24', weight:2.5, fillColor:'#f59e0b', fillOpacity:0.85})
               .bindTooltip(esc(it.dept)+' (zgodovina)', {direction:'top'}).addTo(histLayer);
           }
-          setFollow(p); map.setView(p, 15);
+          map.setView(p, 15);
         }
       };
     });
@@ -1242,8 +1242,8 @@ $('q').oninput = () => renderList();
 $('qClear').onclick = () => { $('q').value=''; renderList(); $('q').focus(); };
 $('sortSel').onchange = e => { sortBy = e.target.value; renderList(); };
 $('btnSide').onclick = () => document.body.classList.toggle('side-collapsed');
-$('btnFit').onclick = () => { setFollow(null); fitSlovenia(); };
-$('btnActive').onclick = () => { setFollow(null); fitActiveUnits(); };
+$('btnFit').onclick = () => { fitSlovenia(); };
+$('btnActive').onclick = () => { fitActiveUnits(); };
 $('btnSound').onclick = () => {
   soundOn = !soundOn;
   $('btnSound').classList.toggle('on', soundOn);
@@ -1277,7 +1277,7 @@ document.addEventListener('keydown', e => {
 document.querySelectorAll('#uFilters .pill').forEach(p => {
   p.onclick = () => {
     document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.remove('on'));
-    p.classList.add('on'); uFilter = p.dataset.uf; renderList();
+    p.classList.add('on'); uFilter = p.dataset.uf; renderAll();
   };
 });
 document.querySelectorAll('#iFilters .pill').forEach(p => {
