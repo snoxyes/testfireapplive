@@ -1087,16 +1087,19 @@ function renderUnits(depts){
 function renderIv(){
   ivLayer.clearLayers();
   if(!layersOn.iv) return;
+  const showHist = (TAB === 'h') || (TAB === 'u' && uFilter === 'history');
   for(const it of IVD){
-    if(uFilter === 'history'){
+    if(showHist){
       if(!isHistoryIv(it)) continue;
     }else{
       if(!isActiveIv(it)) continue;
     }
     if(it.lat==null||it.lon==null) continue;
     const a = ageFromTe(it.te);
-    if(uFilter==='10m' && (a==null || a>600)) continue;
-    if(uFilter==='1h' && (a==null || a>3600)) continue;
+    if(!showHist && TAB === 'u'){
+      if(uFilter==='10m' && (a==null || a>600)) continue;
+      if(uFilter==='1h' && (a==null || a>3600)) continue;
+    }
     const shortTxt = ivShort(it, 36);
     const isOld = (a != null && a > 1800);
     const lbl = layersOn.labels ? '<div class="iv-lbl'+(isOld?' old':'')+'" style="max-width:210px">'+esc(shortTxt)+'</div>' : '';
@@ -1302,13 +1305,17 @@ async function poll(){
 function switchTab(t){
   TAB = t;
   histLayer.clearLayers();
+  if(t === 'i' && uFilter === 'history'){
+    uFilter = 'all';
+    document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.toggle('on', x.dataset.uf === 'all'));
+  }
   $('tab_u').classList.toggle('on', t==='u');
   $('tab_i').classList.toggle('on', t==='i');
   $('tab_h').classList.toggle('on', t==='h');
   $('uFilters').style.display = t==='u' ? 'flex' : 'none';
   $('iFilters').style.display = (t==='i' || t==='h') ? 'flex' : 'none';
   $('sortSel').style.display = t==='u' ? 'block' : 'none';
-  renderList();
+  renderAll();
 }
 
 /* Event Bindings */
@@ -1335,7 +1342,7 @@ $('btnFs').onclick = () => {
 $('chip_units').onclick = () => {
   switchTab('u'); uFilter='active';
   document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.toggle('on', x.dataset.uf==='active'));
-  renderList(); fitActiveUnits();
+  renderAll(); fitActiveUnits();
 };
 $('chip_iv').onclick = () => { switchTab('i'); };
 $('chip_trk').onclick = () => {
