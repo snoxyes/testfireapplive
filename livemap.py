@@ -201,7 +201,7 @@ class Poller:
             i = self._next(); dep = self.depts[i]
             st = self.state.get(i)
             is_active = bool(st and (st.get("mk") or st.get("tr")))
-            cyc = min(self.cycle, 15) if is_active else self.cycle
+            cyc = min(self.cycle, 25) if is_active else self.cycle
             if st and st.get("upd") and (time.time() - st["upd"]) < cyc:
                 time.sleep(0.02); continue
             self._acquire()
@@ -260,7 +260,7 @@ def iv_loop():
                 with IV_LOCK: IV["data"] = items; IV["ts"] = time.time()
             except Exception:
                 pass
-        time.sleep(20)
+        time.sleep(25)
 
 # ---------------- HTTP ----------------
 class Handler(BaseHTTPRequestHandler):
@@ -1306,7 +1306,7 @@ document.querySelectorAll('.bm-btn').forEach(b => {
 });
 
 setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('sl-SI', {hour12:false}); }, 1000);
-poll(); setInterval(poll, 4000);
+poll(); setInterval(poll, 15000);
 </script></body></html>"""
 
 def main():
