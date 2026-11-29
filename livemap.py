@@ -739,7 +739,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
           <span class="pill" data-uf="active">Aktivna</span>
           <span class="pill" data-uf="10m">≤ 10 min</span>
           <span class="pill" data-uf="1h">≤ 1 ura</span>
-          <span class="pill" data-uf="tracks">S sledmi</span>
+          <span class="pill" data-uf="history">Zgodovina</span>
         </div>
         <div class="filter-row" id="iFilters" style="display:none">
           <span class="pill on" data-if="all">Vse</span>
@@ -1088,7 +1088,11 @@ function renderIv(){
   ivLayer.clearLayers();
   if(!layersOn.iv) return;
   for(const it of IVD){
-    if(!isActiveIv(it)) continue;
+    if(uFilter === 'history'){
+      if(!isHistoryIv(it)) continue;
+    }else{
+      if(!isActiveIv(it)) continue;
+    }
     if(it.lat==null||it.lon==null) continue;
     const a = ageFromTe(it.te);
     if(uFilter==='10m' && (a==null || a>600)) continue;
@@ -1177,7 +1181,17 @@ function renderList(){
         (vPrev ? '<div class="veh-prev">'+vPrev+'</div>' : '')+'</div></div>';
     }).join('') + (arr.length>300 ? '<div id="empty">Prikazanih prvih 300 od '+arr.length+' — zožite iskanje</div>' : '');
 
-    $('list').querySelectorAll('.row[data-iv]').forEach(el => {
+    if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
+    $('list').querySelectorAll('[data-pin-iv]').forEach(el => {
+      el.onclick = () => {
+        const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
+        if(!it) return;
+        openIvDetail(it);
+        if(it.lat!=null){ const p=[it.lat, it.lon]; map.setView(p, 15); }
+      };
+    });
+
+    $('list').querySelectorAll('.row[data-nm]').forEach(el => {
       el.onclick = () => {
         const nm = el.dataset.nm;
         selectedKey = 'u:'+nm;
