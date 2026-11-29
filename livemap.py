@@ -62,14 +62,26 @@ def feed(monA, timeout=20):
 
 def norm_dept(i, dep, d):
     """Build a compact, JSON-friendly dept record."""
-    mk = []; tr = []; st = []
+    mk = []; tr = []; st = []; iv = []
     if isinstance(d, dict):
         for m in (d.get("markers") or []):
             try:
-                mk.append({"lat": float(m["lat"]), "lon": float(m["lon"]),
-                           "title": clean(m.get("title")) or "vehicle",
-                           "te": local_epoch(m.get("time")), "tt": m.get("time", ""),
-                           "speed": m.get("speed"), "id": m.get("id", "")})
+                tip = str(m.get("tip") or "").lower()
+                mid = str(m.get("id") or "")
+                if tip == "poziv" or mid.startswith("p"):
+                    txt = clean(m.get("title"))
+                    iv.append({"id": mid or f"feed_{i}_{m.get('time','')}",
+                               "dept": clean(m.get("drustva")) or dep.get("name", "") or "Intervencija",
+                               "time": m.get("time", ""), "te": local_epoch(m.get("time")),
+                               "vrstaAlarma": "poziv", "text": txt,
+                               "naslov": clean(m.get("naslov")),
+                               "lat": float(m["lat"]), "lon": float(m["lon"]),
+                               "cls": _classify(txt)})
+                else:
+                    mk.append({"lat": float(m["lat"]), "lon": float(m["lon"]),
+                               "title": clean(m.get("title")) or "vehicle",
+                               "te": local_epoch(m.get("time")), "tt": m.get("time", ""),
+                               "speed": m.get("speed"), "id": mid})
             except Exception: pass
         for t in (d.get("tracks") or []):
             try:
@@ -88,7 +100,7 @@ def norm_dept(i, dep, d):
     if st and not dep.get("name"):
         dep["name"] = st[0]["title"]
     return {"i": i, "did": dep.get("did", ""), "name": dep.get("name", ""), "ok": True,
-            "upd": time.time(), "mk": mk, "tr": tr, "st": st}
+            "upd": time.time(), "mk": mk, "tr": tr, "st": st, "iv": iv}
 
 # ---------------- live interventions (SQLi read) ----------------
 def leak(subq, timeout=22):
@@ -137,7 +149,7 @@ def fetch_interventions(limit=60, real_only=True):
     if n == 0: return []
     sel = ("SELECT CONCAT_WS('|#|',IFNULL(id,''),IFNULL(userName,''),IFNULL(pozivTimestamp,''),"
            "IFNULL(vrstaAlarma,''),IFNULL(intervencija,''),IFNULL(koordinatePoziva,''),"
-           "IFNULL(LEFT(textPoziv,150),''),IFNULL(navigacijaNaslov,'')) "
+           "IFNULL(LEFT(textPoziv,280),''),IFNULL(navigacijaNaslov,'')) "
            "FROM m5xr6_k2_users WHERE " + where + " ORDER BY pozivTimestamp DESC")
     from concurrent.futures import ThreadPoolExecutor
     rows = [None] * n
@@ -169,7 +181,7 @@ class Poller:
         self.lock = threading.Lock(); self.cursor = 0; self.stop = False
         self.rate = max(1, rate); self.rl_lock = threading.Lock(); self.next_t = time.time()
         self.state = {i: {"i": i, "did": d.get("did", ""), "name": d.get("name", ""),
-                          "ok": None, "upd": 0, "mk": [], "tr": [], "st": []}
+                          "ok": None, "upd": 0, "mk": [], "tr": [], "st": [], "iv": []}
                       for i, d in enumerate(depts)}
     def _acquire(self):
         with self.rl_lock:
@@ -188,7 +200,9 @@ class Poller:
         while not self.stop:
             i = self._next(); dep = self.depts[i]
             st = self.state.get(i)
-            if st and st.get("upd") and (time.time() - st["upd"]) < self.cycle:
+            is_active = bool(st and (st.get("mk") or st.get("tr")))
+            cyc = min(self.cycle, 15) if is_active else self.cycle
+            if st and st.get("upd") and (time.time() - st["upd"]) < cyc:
                 time.sleep(0.02); continue
             self._acquire()
             try:
@@ -196,7 +210,7 @@ class Poller:
                 rec = norm_dept(i, dep, d)
             except Exception as e:
                 prev = self.state.get(i) or {"i": i, "did": dep.get("did", ""),
-                                             "name": dep.get("name", ""), "mk": [], "tr": [], "st": []}
+                                             "name": dep.get("name", ""), "mk": [], "tr": [], "st": [], "iv": []}
                 rec = dict(prev); rec["ok"] = False; rec["upd"] = time.time(); rec["err"] = str(e)[:60]
             self.state[i] = rec
             time.sleep(0.01)
@@ -219,7 +233,20 @@ def fresh_snapshot(snap, now=None):
         r = dict(d); r["mk"] = mk; r["tr"] = tr; out.append(r)
     return out
 
-# ---------------- globals ----------------
+def merged_interventions(snap, iv_list):
+    """Combine SQLi interventions with tip=='poziv' markers from GPS feeds, deduplicated."""
+    seen = set()
+    out = []
+    for it in list(iv_list) + [x for d in snap for x in (d.get("iv") or [])]:
+        if IV_CFG["real_only"] and it.get("cls", "real") != "real":
+            continue
+        k = str(it.get("id") or "") or (it.get("dept", ""), it.get("time", ""), it.get("text", ""))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(it)
+    out.sort(key=lambda x: x.get("te") or 0, reverse=True)
+    return out
 POLLER = None
 IV_LOCK = threading.Lock()
 IV = {"data": [], "ts": 0}
@@ -260,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             tracks = sum(1 for d in snap if d.get("tr"))
             active = sum(1 for d in snap if (d.get("mk") or d.get("tr")))
             with IV_LOCK:
-                iv = list(IV["data"]); ivts = IV["ts"]
+                iv = merged_interventions(snap, IV["data"]); ivts = IV["ts"]
             payload = {"now": now, "cycle": cyc,
                        "stats": {"departments": len(snap), "updated": updated, "units": units,
                                  "tracks": tracks, "active_depts": active,
@@ -274,9 +301,10 @@ class Handler(BaseHTTPRequestHandler):
                                        ensure_ascii=False), "application/json; charset=utf-8"); return
         if u.path == "/api/live":
             now = time.time()
+            snap = fresh_snapshot(POLLER.snapshot() if POLLER else [], now)
             with IV_LOCK:
-                data = list(IV["data"])
-            self._send(200, json.dumps({"now": now, "departments": fresh_snapshot(POLLER.snapshot() if POLLER else [], now),
+                data = merged_interventions(snap, IV["data"])
+            self._send(200, json.dumps({"now": now, "departments": snap,
                                         "interventions": data}, ensure_ascii=False),
                        "application/json; charset=utf-8"); return
         self._send(404, "not found", "text/plain")
@@ -741,6 +769,7 @@ const stLayer = L.layerGroup().addTo(map),
 let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
 let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 21600;
 let soundOn = false, seenIvIds = null, toastTimer = null;
+const unitPosCache = new Map();
 const layersOn = {units:true, tracks:true, iv:true, stations:true, labels:true};
 
 const $ = id => document.getElementById(id);
@@ -757,6 +786,7 @@ function minAge(d){
   return m;
 }
 function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function ivShort(it, n=42){ const s=(it.text||it.dept||'Intervencija').trim(); return s.length>n ? s.slice(0,n)+'…' : s; }
 const colByAge = {g:'#22c55e', o:'#f59e0b', r:'#94a3b8', s:'#475569'};
 
 function haversineKm(lat1, lon1, lat2, lon2){
@@ -783,7 +813,7 @@ function playAlertChime(){
 }
 
 function showToast(it){
-  $('toastTxt').innerHTML = '<b>Nova intervencija: '+esc(it.dept)+'</b>'+esc((it.text||'').slice(0,95));
+  $('toastTxt').innerHTML = '<b>Nova intervencija: '+esc(ivShort(it, 55))+'</b>'+esc(it.dept||'');
   $('toastBtn').onclick = () => {
     $('toast').classList.remove('show');
     openIvDetail(it);
@@ -795,8 +825,8 @@ function showToast(it){
 }
 
 function setFollow(coords){
-  follow = coords;
-  $('followBanner').style.display = coords ? 'flex' : 'none';
+  follow = null;
+  $('followBanner').style.display = 'none';
 }
 $('stopFollow').onclick = () => setFollow(null);
 map.on('dragstart', () => setFollow(null));
@@ -844,9 +874,7 @@ function openDeptDetail(d){
       html += '<div class="d-card"><div class="dc-top"><span>'+esc(m.title)+'</span><span class="tag '+cls+'">'+ago(ma)+'</span></div>'+
         '<div class="dc-meta">'+(m.speed!=null?'<span><b>'+esc(m.speed)+'</b> km/h</span>':'')+
         (m.tt?'<span>'+esc(m.tt)+'</span>':'')+
-        '<span>'+m.lat.toFixed(4)+', '+m.lon.toFixed(4)+'</span></div>'+
-        '<div class="d-actions"><button class="d-btn" onclick="window._followUnit('+m.lat+','+m.lon+')">Sledi vozilu</button>'+
-        '<a class="d-btn sec" target="_blank" href="https://maps.google.com/?q='+m.lat+','+m.lon+'">Google Maps</a></div></div>';
+        '<span>'+m.lat.toFixed(4)+', '+m.lon.toFixed(4)+'</span></div></div>';
     }
   }else{
     html += '<div class="d-card"><div class="dc-meta">Trenutno ni aktivnih vozil v zadnji uri.</div></div>';
@@ -871,37 +899,21 @@ function openIvDetail(it){
   if(!it) return;
   collapseSideOnMobile();
   const a = ageFromTe(it.te);
-  $('dTitle').textContent = it.dept || 'Intervencija';
-  $('dSub').textContent = (it.time||'') + (a!=null ? ' · pred '+ago(a) : '');
-  let html = '<div class="d-card"><div class="dc-top"><span class="tag real">INTERVENCIJA V ŽIVO</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
-    '<div style="font-size:12.5px;color:#f1f5f9;margin-top:4px">'+esc(it.text||'')+'</div>'+
-    (it.naslov ? '<div class="dc-meta" style="margin-top:4px">📍 '+esc(it.naslov)+'</div>' : '');
-  if(it.lat!=null && it.lon!=null){
-    html += '<div class="d-actions"><button class="d-btn" onclick="window._followUnit('+it.lat+','+it.lon+')">Sledi lokaciji</button>'+
-      '<a class="d-btn sec" target="_blank" href="https://maps.google.com/?q='+it.lat+','+it.lon+'">Google Maps</a></div>';
-  }
-  html += '</div>';
-
-  if(it.lat!=null && it.lon!=null && ST){
-    const near = [];
-    for(const d of ST.departments||[]){
-      for(const m of d.mk||[]){
-        if(!isFreshVehicle(m.te)) continue;
-        near.push({m, dept:d.name, dist:haversineKm(it.lat, it.lon, m.lat, m.lon)});
-      }
-    }
-    near.sort((x,y) => x.dist - y.dist);
-    const top = near.slice(0, 5);
-    if(top.length){
-      html += '<div class="d-sec">Najbližje aktivne enote (≤ 1h)</div>';
-      for(const x of top){
-        const ma = ageFromTe(x.m.te);
-        html += '<div class="d-card" style="cursor:pointer" onclick="window._followUnit('+x.m.lat+','+x.m.lon+')">'+
-          '<div class="dc-top"><span>'+esc(x.m.title)+'</span><span class="tag '+ageCls(ma)+'">'+x.dist.toFixed(1)+' km</span></div>'+
-          '<div class="dc-meta"><span>'+esc(x.dept)+'</span><span>pred '+ago(ma)+'</span></div></div>';
-      }
-    }
-  }
+  const isHist = isHistoryIv(it);
+  $('dTitle').textContent = ivShort(it, 60);
+  $('dSub').textContent = (it.dept ? it.dept + ' · ' : '') + (it.time ? 'Poslano: ' + it.time : '') + (a!=null ? ' · pred '+ago(a) : '');
+  const badge = isHist ? '<span class="tag s">ZGODOVINA</span>' : '<span class="tag real">INTERVENCIJA V ŽIVO</span>';
+  const rows = [
+    it.dept ? '<div><b>Društvo / Aktivirani:</b> '+esc(it.dept)+'</div>' : '',
+    it.naslov ? '<div><b>Naslov:</b> 📍 '+esc(it.naslov)+'</div>' : '',
+    it.time ? '<div><b>Čas poziva:</b> '+esc(it.time)+'</div>' : '',
+    it.vrstaAlarma ? '<div><b>Vrsta / Tip:</b> '+esc(it.vrstaAlarma)+'</div>' : '',
+    (it.lat!=null && it.lon!=null) ? '<div><b>Koordinate:</b> '+it.lat.toFixed(5)+', '+it.lon.toFixed(5)+'</div>' : '',
+    it.id ? '<div><b>ID poziva:</b> '+esc(it.id)+'</div>' : ''
+  ].filter(Boolean).join('');
+  const html = '<div class="d-card"><div class="dc-top">'+badge+'<span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
+    '<div style="font-size:13px;color:#f8fafc;margin-top:6px;line-height:1.45">'+esc(it.text||'')+'</div>'+
+    '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#cbd5e1">'+rows+'</div></div>';
   $('dBody').innerHTML = html;
   $('detail').classList.add('open');
 }
@@ -944,8 +956,17 @@ function renderUnits(depts){
       for(const m of d.mk||[]){
         if(!isFreshVehicle(m.te)) continue;
         const a = ageFromTe(m.te), cls = ageCls(a);
+        const uKey = (d.did||d.name)+':'+(m.id||m.title);
+        const prev = unitPosCache.get(uKey);
+        let spd = (m.speed != null && m.speed !== '') ? Number(m.speed) : null;
+        if((spd == null || spd === 0) && prev && m.te && prev.te && m.te > prev.te && (m.te - prev.te) <= 180){
+          const distKm = haversineKm(prev.lat, prev.lon, m.lat, m.lon);
+          if(distKm > 0.015){
+            spd = Math.round(distKm / ((m.te - prev.te) / 3600));
+          }
+        }
         const lblParts = [];
-        if(m.speed!=null) lblParts.push('<span class="sp">'+esc(m.speed)+' km/h</span>');
+        if(spd != null && !isNaN(spd)) lblParts.push('<span class="sp" style="'+(spd>3?'color:#4ade80;font-weight:800':'')+'">'+esc(spd)+' km/h</span>');
         if(a!=null) lblParts.push(ago(a));
         const lbl = (layersOn.labels && lblParts.length)
           ? '<div class="veh-lbl '+cls+'">'+lblParts.join(' · ')+'</div>'
@@ -957,17 +978,27 @@ function renderUnits(depts){
         });
         const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
           '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span>'+
-          (m.speed!=null ? '<span><b>'+esc(m.speed)+'</b> km/h</span>' : '')+
+          (spd!=null && !isNaN(spd) ? '<span><b>'+esc(spd)+'</b> km/h</span>' : '')+
           (m.tt ? '<span class="tt-sub">'+esc(m.tt)+'</span>' : '')+'</div></div>';
         const popHtml = '<div class="pop"><div class="pt">'+esc(m.title)+'</div><div class="pm">'+esc(d.name)+'</div>'+
           '<div class="pgrid"><span class="tag '+cls+'">pred '+ago(a)+'</span>'+
-          (m.speed!=null ? '<span><b>'+esc(m.speed)+'</b> km/h</span>' : '')+
-          (m.tt ? '<span class="pm">'+esc(m.tt)+'</span>' : '')+'</div>'+
-          '<button class="pbtn" onclick="window._followUnit('+m.lat+','+m.lon+')">Sledi vozilu</button></div>';
-        L.marker([m.lat, m.lon], {icon})
+          (spd!=null && !isNaN(spd) ? '<span><b>'+esc(spd)+'</b> km/h</span>' : '')+
+          (m.tt ? '<span class="pm">'+esc(m.tt)+'</span>' : '')+'</div></div>';
+        const startLat = prev ? prev.lat : m.lat, startLon = prev ? prev.lon : m.lon;
+        const mk = L.marker([startLat, startLon], {icon})
           .bindTooltip(ttHtml, {direction:'top', offset:[0,-14], opacity:1})
           .bindPopup(popHtml)
-          .on('click', () => { setFollow([m.lat, m.lon]); openDeptDetail(d); }).addTo(unLayer);
+          .on('click', () => { openDeptDetail(d); }).addTo(unLayer);
+        if(prev && (Math.abs(prev.lat - m.lat) > 1e-5 || Math.abs(prev.lon - m.lon) > 1e-5)){
+          const t0 = performance.now(), dur = 1000;
+          const anim = (now) => {
+            const p = Math.min(1, (now - t0) / dur);
+            mk.setLatLng([startLat + (m.lat - startLat)*p, startLon + (m.lon - startLon)*p]);
+            if(p < 1) requestAnimationFrame(anim);
+          };
+          requestAnimationFrame(anim);
+        }
+        unitPosCache.set(uKey, {lat:m.lat, lon:m.lon, te:m.te, speed:spd});
       }
     }
   }
@@ -980,19 +1011,19 @@ function renderIv(){
     if(!isActiveIv(it)) continue;
     if(it.lat==null||it.lon==null) continue;
     const a = ageFromTe(it.te);
-    const lbl = layersOn.labels ? '<div class="iv-lbl">'+esc(it.dept)+'</div>' : '';
+    const shortTxt = ivShort(it, 36);
+    const lbl = layersOn.labels ? '<div class="iv-lbl" style="max-width:210px">'+esc(shortTxt)+'</div>' : '';
     const icon = L.divIcon({
       className:'',
       html:'<div class="iv-wrap"><div class="iv-pin"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div>'+lbl+'</div>',
       iconSize:[38,38], iconAnchor:[19,19]
     });
-    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(it.dept)+'</div>'+
-      '<div class="tt-sub">'+esc(it.time||'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
-      '<div style="margin-top:4px">'+esc((it.text||'').slice(0,120))+'</div>'+
+    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(ivShort(it, 65))+'</div>'+
+      '<div class="tt-sub">'+esc(it.dept||'')+(it.time?' · '+esc(it.time):'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
       (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
     L.marker([it.lat, it.lon], {icon})
       .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
-      .bindPopup('<div class="pop"><div class="pt">'+esc(it.dept)+'</div><div class="pm">'+esc(it.time||'')+'</div><div style="margin-top:5px">'+esc(it.text||'')+'</div>'+(it.naslov?'<div class="pm">'+esc(it.naslov)+'</div>':'')+'<div style="margin-top:6px;color:#ff5c77;font-weight:700">INTERVENCIJA</div></div>')
+      .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div class="pm">'+esc(it.dept||'')+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text||'')+'</div>'+(it.naslov?'<div class="pm">'+esc(it.naslov)+'</div>':'')+'<div style="margin-top:6px;color:#ff5c77;font-weight:700">INTERVENCIJA</div></div>')
       .on('click', () => { setFollow([it.lat, it.lon]); openIvDetail(it); }).addTo(ivLayer);
   }
 }
@@ -1002,7 +1033,6 @@ function renderMap(){
   const depts = ST.departments||[];
   renderStations(depts); renderUnits(depts); renderIv();
   if(!fitted){ fitted = true; fitSlovenia(); }
-  if(follow && map.getZoom()>=12){ map.panTo(follow, {animate:true}); }
 }
 
 function renderList(){
@@ -1041,9 +1071,8 @@ function renderList(){
       pinHtml += activeIvs.slice(0, 3).map(it => {
         const a = ageFromTe(it.te);
         return '<div class="row iv-card" data-pin-iv="'+esc(it.id)+'"><div class="bar" style="background:var(--accent)"></div>'+
-          '<div class="main"><div class="nm">'+(it.lat!=null?'📍 ':'')+esc(it.dept||'')+' <span class="tag real">V ŽIVO</span></div>'+
-          '<div class="meta"><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
-          '<div style="color:#e2e8f0;font-size:11.5px;margin-top:2px">'+esc((it.text||'').slice(0,95))+'</div></div></div>';
+          '<div class="main"><div class="nm">'+(it.lat!=null?'📍 ':'')+esc(ivShort(it, 48))+' <span class="tag real">V ŽIVO</span></div>'+
+          '<div class="meta"><span>'+esc(it.dept||'')+'</span><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div></div></div>';
       }).join('');
     }
 
@@ -1108,10 +1137,9 @@ function renderList(){
       const badge = isHist ? '<span class="tag s">ZGODOVINA</span>' : '<span class="tag real">V ŽIVO</span>';
       const barCol = isHist ? 'var(--amber)' : 'var(--accent)';
       return '<div class="row'+sel+'" data-iv="'+esc(it.id)+'"><div class="bar" style="background:'+barCol+'"></div>'+
-        '<div class="main"><div class="nm">'+pin+esc(it.dept||'')+' '+badge+'</div>'+
-        '<div class="meta"><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
-        '<div style="color:#e2e8f0;font-size:12px;margin-top:3px">'+esc((it.text||'').slice(0,150))+'</div>'+
-        (it.naslov ? '<div style="color:var(--muted);font-size:11px;margin-top:2px">'+esc(it.naslov)+'</div>' : '')+'</div></div>';
+        '<div class="main"><div class="nm">'+pin+esc(ivShort(it, 52))+' '+badge+'</div>'+
+        '<div class="meta"><span>'+esc(it.dept||'')+'</span><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
+        (it.naslov ? '<div style="color:var(--muted);font-size:11px;margin-top:2px">📍 '+esc(it.naslov)+'</div>' : '')+'</div></div>';
     }).join('');
 
     if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
