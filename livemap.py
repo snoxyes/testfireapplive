@@ -386,21 +386,26 @@ input[type=search]::placeholder{color:var(--dim)}
 #qClear{position:absolute;right:8px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;display:none;padding:2px 4px}
 #qClear:hover{color:#fff}
 
-.filter-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
-.pill{padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:rgba(15,23,42,.55);
- color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;transition:all .15s;user-select:none}
-.pill:hover{border-color:var(--line2);color:var(--txt)}
-.pill.on{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.5);color:#e0f2fe}
+.filter-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pill{padding:6px 11px;min-height:30px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(15,23,42,.72);
+ color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s;user-select:none;white-space:nowrap}
+.pill:hover{border-color:var(--line2);color:#fff;background:rgba(30,41,59,.85)}
+.pill.on{background:rgba(56,189,248,.24);border-color:rgba(56,189,248,.75);color:#fff;box-shadow:0 0 12px rgba(56,189,248,.2)}
 
 .sub-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)}
 select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:11px;outline:none;cursor:pointer}
 
-.layers-bar{display:flex;gap:5px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--line)}
-.l-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);
- background:rgba(6,10,17,.45);color:var(--dim);font-size:10.5px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s}
+.layers-bar{display:flex;gap:6px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--line)}
+.l-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;min-height:28px;border-radius:9px;border:1px solid rgba(148,163,184,.2);
+ background:rgba(6,10,17,.55);color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s;white-space:nowrap}
 .l-pill .sw{width:7px;height:7px;border-radius:50%;opacity:.45}
-.l-pill.on{color:var(--txt);background:rgba(30,41,59,.78);border-color:var(--line2)}
+.l-pill.on{color:#fff;background:rgba(30,41,59,.9);border-color:rgba(148,163,184,.42)}
 .l-pill.on .sw{opacity:1}
+
+.sheet-handle{display:none;width:42px;height:4px;border-radius:999px;background:rgba(148,163,184,.4);margin:8px auto 2px;cursor:pointer;flex:none}
+#mobOpenBtn{display:none;position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:1060;
+ padding:10px 18px;border-radius:999px;border:1px solid rgba(56,189,248,.5);background:rgba(10,15,26,.92);
+ color:#fff;font-size:13px;font-weight:700;box-shadow:0 10px 28px rgba(0,0,0,.6);backdrop-filter:blur(16px);cursor:pointer;white-space:nowrap}
 
 #list{overflow:auto;padding:8px;flex:1}
 .row{display:flex;gap:10px;align-items:flex-start;padding:10px 11px;border-radius:11px;cursor:pointer;
@@ -482,22 +487,23 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 
 /* Tactical Vehicle & Pulsing Intervention Markers + Side Labels */
 .veh-wrap,.iv-wrap{position:relative;display:flex;align-items:center}
-.veh-pin{position:relative;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;
- background:#0b1220;border:2px solid #22c55e;box-shadow:0 0 12px rgba(34,197,94,.55);transition:transform .15s}
-.veh-pin.g{border-color:#22c55e;box-shadow:0 0 14px rgba(34,197,94,.65)}
-.veh-pin.o{border-color:#f59e0b;box-shadow:0 0 12px rgba(245,158,11,.5)}
-.veh-pin .v-dot{width:8px;height:8px;border-radius:50%;background:#22c55e}
+.veh-pin{position:relative;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+ background:#0b1220;border:2px solid #22c55e;box-shadow:0 0 10px rgba(34,197,94,.55);transition:transform .15s}
+.veh-pin.g{border-color:#22c55e;box-shadow:0 0 12px rgba(34,197,94,.65)}
+.veh-pin.o{border-color:#f59e0b;box-shadow:0 0 10px rgba(245,158,11,.5)}
+.veh-pin .v-dot{width:6px;height:6px;border-radius:50%;background:#22c55e}
 .veh-pin.o .v-dot{background:#f59e0b}
-.veh-lbl{position:absolute;left:26px;top:50%;transform:translateY(-50%);white-space:nowrap;
- padding:2px 7px;border-radius:7px;background:rgba(8,13,24,.88);border:1px solid rgba(148,163,184,.28);
- color:#f8fafc;font:600 10.5px/1.3 'Inter',system-ui;box-shadow:0 4px 12px rgba(0,0,0,.45);pointer-events:none}
-.veh-lbl .sp{color:#4ade80;font-family:var(--mono);margin-left:4px;font-size:10px}
+.veh-lbl{position:absolute;left:21px;top:50%;transform:translateY(-50%);white-space:nowrap;
+ padding:1px 6px;border-radius:6px;background:rgba(8,13,24,.86);border:1px solid rgba(148,163,184,.25);
+ color:#e2e8f0;font:600 10px/1.3 var(--mono);box-shadow:0 3px 10px rgba(0,0,0,.4);pointer-events:none}
+.veh-lbl .sp{color:#4ade80}
+.veh-lbl.o .sp{color:#fbbf24}
 
 .iv-pin{position:relative;width:38px;height:38px;display:flex;align-items:center;justify-content:center}
 .iv-pin .ring{position:absolute;width:38px;height:38px;border-radius:50%;background:rgba(255,59,92,.42);animation:radar 1.7s ease-out infinite}
 .iv-pin .core{position:relative;width:20px;height:20px;border-radius:50%;background:#ff2d55;border:2.5px solid #fff;
  box-shadow:0 0 16px rgba(255,45,85,.95);display:flex;align-items:center;justify-content:center;color:#fff}
-.iv-lbl{position:absolute;left:42px;top:50%;transform:translateY(-50%);white-space:nowrap;
+.iv-lbl{position:absolute;left:42px;top:50%;transform:translateY(-50%);white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis;
  padding:3px 8px;border-radius:8px;background:rgba(45,10,20,.92);border:1px solid rgba(255,59,92,.55);
  color:#ffe4e6;font:700 11px/1.3 'Inter',system-ui;box-shadow:0 4px 14px rgba(255,45,85,.35);pointer-events:none}
 @keyframes radar{0%{transform:scale(.6);opacity:.95}100%{transform:scale(2.2);opacity:0}}
@@ -531,12 +537,28 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   #detail{width:300px}
 }
 @media(max-width:640px){
-  #side{width:calc(100% - 24px);height:48%;top:auto;bottom:12px}
-  #detail{width:calc(100% - 24px);height:52%;top:auto;bottom:12px}
-  #basemapBar{top:10px;right:10px;flex-wrap:wrap;max-width:calc(100% - 20px)}
-  #legend{display:none}
-  .chip{min-width:70px;padding:5px 8px}
+  #top{top:8px;left:8px;right:8px;height:52px;padding:0 10px;gap:6px;border-radius:14px}
+  #brand{font-size:14px;gap:7px}
+  #brand .sub,#connPill,#clock{display:none}
+  .chips{gap:5px}
+  .chip{min-width:60px;padding:4px 8px;border-radius:9px}
+  .chip .n{font-size:13.5px}
+  .chip .l{font-size:8.5px}
+  .chip.cy,.chip#chip_trk,.chip:nth-child(3){display:none}
   .chip .ic,.hide-sm{display:none}
+  #btnFit{padding:6px 8px;font-size:11px}
+  #btnSide{padding:6px 9px;font-size:11px}
+  #basemapBar{top:68px;right:8px}
+  .bm-btn{padding:6px 9px;font-size:11px}
+  #side{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:56%;border-radius:20px}
+  body.side-collapsed #side{transform:translateY(calc(100% + 24px))}
+  body.side-collapsed #mobOpenBtn{display:inline-flex;align-items:center;gap:8px}
+  .sheet-handle{display:block}
+  .filter-row,.layers-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .filter-row::-webkit-scrollbar,.layers-bar::-webkit-scrollbar{display:none}
+  #detail{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:auto;max-height:52%;border-radius:20px;z-index:1150;transform:translateY(calc(100% + 24px))}
+  #detail.open{transform:translateY(0)}
+  #legend{display:none}
 }
 </style></head><body>
 <div id="top">
@@ -580,6 +602,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 
 <div id="wrap">
   <div id="side">
+    <div class="sheet-handle" id="sheetHandle" title="Zapri seznam"></div>
     <div class="head">
       <div class="tabs">
         <div class="tab on" id="tab_u">Enote <span class="badge" id="b_u">0</span></div>
@@ -631,6 +654,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   </div>
 
   <div id="map"></div>
+  <button id="mobOpenBtn">☰ Seznam &amp; Filtri</button>
 
   <div id="detail">
     <div class="d-head">
@@ -783,8 +807,13 @@ function fitActiveUnits(){
   else fitSlovenia();
 }
 
+function collapseSideOnMobile(){ if(window.innerWidth <= 640) document.body.classList.add('side-collapsed'); }
+$('sheetHandle').onclick = () => document.body.classList.add('side-collapsed');
+$('mobOpenBtn').onclick = () => document.body.classList.remove('side-collapsed');
+
 function openDeptDetail(d){
   if(!d) return;
+  collapseSideOnMobile();
   const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
   const freshTr = (d.tr||[]).filter(t=>isFreshVehicle(t.te));
   const a = minAge(d);
@@ -823,6 +852,7 @@ function openDeptDetail(d){
 
 function openIvDetail(it){
   if(!it) return;
+  collapseSideOnMobile();
   const a = ageFromTe(it.te);
   $('dTitle').textContent = it.dept || 'Intervencija';
   $('dSub').textContent = (it.time||'') + (a!=null ? ' · pred '+ago(a) : '');
@@ -897,13 +927,16 @@ function renderUnits(depts){
       for(const m of d.mk||[]){
         if(!isFreshVehicle(m.te)) continue;
         const a = ageFromTe(m.te), cls = ageCls(a);
-        const lbl = layersOn.labels
-          ? '<div class="veh-lbl">'+esc(m.title)+(m.speed!=null?'<span class="sp">'+esc(m.speed)+' km/h</span>':'')+'</div>'
+        const lblParts = [];
+        if(m.speed!=null) lblParts.push('<span class="sp">'+esc(m.speed)+' km/h</span>');
+        if(a!=null) lblParts.push(ago(a));
+        const lbl = (layersOn.labels && lblParts.length)
+          ? '<div class="veh-lbl '+cls+'">'+lblParts.join(' · ')+'</div>'
           : '';
         const icon = L.divIcon({
           className:'',
           html:'<div class="veh-wrap"><div class="veh-pin '+cls+'"><span class="v-dot"></span></div>'+lbl+'</div>',
-          iconSize:[22,22], iconAnchor:[11,11]
+          iconSize:[18,18], iconAnchor:[9,9]
         });
         const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
           '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span>'+
