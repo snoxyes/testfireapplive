@@ -386,21 +386,30 @@ input[type=search]::placeholder{color:var(--dim)}
 #qClear{position:absolute;right:8px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;display:none;padding:2px 4px}
 #qClear:hover{color:#fff}
 
+.ctrl-box{background:rgba(6,10,17,.45);border:1px solid var(--line);border-radius:12px;padding:8px 9px;display:flex;flex-direction:column;gap:7px}
+.ctrl-lbl{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--dim);display:flex;align-items:center;justify-content:space-between}
+
 .filter-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.pill{padding:6px 11px;min-height:30px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(15,23,42,.72);
+.pill{padding:5px 11px;min-height:29px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid rgba(148,163,184,.22);background:rgba(15,23,42,.75);
  color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s;user-select:none;white-space:nowrap}
-.pill:hover{border-color:var(--line2);color:#fff;background:rgba(30,41,59,.85)}
-.pill.on{background:rgba(56,189,248,.24);border-color:rgba(56,189,248,.75);color:#fff;box-shadow:0 0 12px rgba(56,189,248,.2)}
+.pill:hover{border-color:var(--line2);color:#fff;background:rgba(30,41,59,.9)}
+.pill.on{background:var(--cyan);border-color:var(--cyan);color:#05080f;font-weight:700;box-shadow:0 0 14px rgba(56,189,248,.35)}
 
 .sub-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)}
 select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:11px;outline:none;cursor:pointer}
 
-.layers-bar{display:flex;gap:6px;flex-wrap:wrap;padding-top:7px;border-top:1px solid var(--line)}
-.l-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;min-height:28px;border-radius:9px;border:1px solid rgba(148,163,184,.2);
- background:rgba(6,10,17,.55);color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s;white-space:nowrap}
-.l-pill .sw{width:7px;height:7px;border-radius:50%;opacity:.45}
-.l-pill.on{color:#fff;background:rgba(30,41,59,.9);border-color:rgba(148,163,184,.42)}
+.layers-bar{display:flex;gap:6px;flex-wrap:wrap}
+.l-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;min-height:28px;border-radius:9px;border:1px solid rgba(148,163,184,.18);
+ background:rgba(15,23,42,.45);color:var(--dim);font-size:11px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s;white-space:nowrap}
+.l-pill .sw{width:7px;height:7px;border-radius:50%;opacity:.4}
+.l-pill.on{color:#f8fafc;background:rgba(30,41,59,.95);border-color:rgba(148,163,184,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
 .l-pill.on .sw{opacity:1}
+
+.sec-pin{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 6px;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:#ff8da1}
+.sec-pin button{background:none;border:none;color:var(--cyan);font-size:11px;font-weight:700;cursor:pointer;padding:0}
+.sec-pin button:hover{text-decoration:underline}
+.row.iv-card{background:rgba(45,10,20,.38);border-color:rgba(255,59,92,.28)}
+.row.iv-card:hover{background:rgba(65,14,28,.55);border-color:rgba(255,59,92,.55)}
 
 .sheet-handle{display:none;width:42px;height:4px;border-radius:999px;background:rgba(148,163,184,.4);margin:8px auto 2px;cursor:pointer;flex:none}
 #mobOpenBtn{display:none;position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:1060;
@@ -614,25 +623,40 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
         <input type="search" id="q" placeholder="Išči društvo, vozilo ali intervencijo… ( / )">
         <button id="qClear" title="Počisti iskanje">×</button>
       </div>
-      <div class="filter-row" id="uFilters">
-        <span class="pill on" data-uf="all">Vsa</span>
-        <span class="pill" data-uf="active">Aktivna</span>
-        <span class="pill" data-uf="10m">≤ 10 min</span>
-        <span class="pill" data-uf="1h">≤ 1 ura</span>
-        <span class="pill" data-uf="tracks">S sledmi</span>
+      <div class="ctrl-box">
+        <div class="ctrl-lbl"><span>Filtri</span></div>
+        <div class="filter-row" id="uFilters">
+          <span class="pill on" data-uf="all">Vsa</span>
+          <span class="pill" data-uf="active">Aktivna</span>
+          <span class="pill" data-uf="10m">≤ 10 min</span>
+          <span class="pill" data-uf="1h">≤ 1 ura</span>
+          <span class="pill" data-uf="tracks">S sledmi</span>
+        </div>
+        <div class="filter-row" id="iFilters" style="display:none">
+          <span class="pill on" data-if="all">Vse</span>
+          <span class="pill" data-if="geo">Z lokacijo</span>
+          <span style="margin-left:auto;font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px">
+            <span>Na mapi:</span>
+            <select id="ivAgeSel" style="background:rgba(6,10,17,.85);color:var(--txt);border:1px solid var(--line2);border-radius:7px;padding:3px 6px;font-size:10.5px;outline:none;cursor:pointer">
+              <option value="3600">≤ 1 ura</option>
+              <option value="10800">≤ 3 ure</option>
+              <option value="21600" selected>≤ 6 ur</option>
+              <option value="43200">≤ 12 ur</option>
+              <option value="86400">≤ 24 ur</option>
+              <option value="0">Vse</option>
+            </select>
+          </span>
+        </div>
       </div>
-      <div class="filter-row" id="iFilters" style="display:none">
-        <span class="pill on" data-if="all">Vse</span>
-        <span class="pill" data-if="geo">Z lokacijo</span>
-        <span style="margin-left:auto;font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px">
-          <span>Na mapi:</span>
-          <select id="ivAgeSel" style="background:rgba(6,10,17,.75);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:3px 6px;font-size:10.5px;outline:none;cursor:pointer">
-            <option value="3600" selected>≤ 1 ura</option>
-            <option value="10800">≤ 3 ure</option>
-            <option value="21600">≤ 6 ur</option>
-            <option value="86400">≤ 24 ur</option>
-          </select>
-        </span>
+      <div class="ctrl-box">
+        <div class="ctrl-lbl"><span>Sloji na zemljevidu</span></div>
+        <div class="layers-bar">
+          <span class="l-pill on" data-layer="units"><span class="sw" style="background:var(--green)"></span>Enote</span>
+          <span class="l-pill on" data-layer="tracks"><span class="sw" style="background:var(--cyan)"></span>Sledi</span>
+          <span class="l-pill on" data-layer="iv"><span class="sw" style="background:var(--accent)"></span>Intervencije</span>
+          <span class="l-pill on" data-layer="stations"><span class="sw" style="background:#60a5fa"></span>Domovi</span>
+          <span class="l-pill on" data-layer="labels"><span class="sw" style="background:#e2e8f0"></span>Oznake</span>
+        </div>
       </div>
       <div class="sub-bar">
         <span id="cnt">0 zadetkov</span>
@@ -641,13 +665,6 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
           <option value="name">Ime A–Ž</option>
           <option value="units">Št. enot</option>
         </select>
-      </div>
-      <div class="layers-bar">
-        <span class="l-pill on" data-layer="units"><span class="sw" style="background:var(--green)"></span>Enote</span>
-        <span class="l-pill on" data-layer="tracks"><span class="sw" style="background:var(--cyan)"></span>Sledi</span>
-        <span class="l-pill on" data-layer="iv"><span class="sw" style="background:var(--accent)"></span>Intervencije</span>
-        <span class="l-pill on" data-layer="stations"><span class="sw" style="background:#60a5fa"></span>Domovi</span>
-        <span class="l-pill on" data-layer="labels"><span class="sw" style="background:#e2e8f0"></span>Oznake</span>
       </div>
     </div>
     <div id="list" class="scroll"></div>
@@ -722,15 +739,15 @@ const stLayer = L.layerGroup().addTo(map),
       histLayer = L.layerGroup().addTo(map);
 
 let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
-let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 3600;
+let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 21600;
 let soundOn = false, seenIvIds = null, toastTimer = null;
 const layersOn = {units:true, tracks:true, iv:true, stations:true, labels:true};
 
 const $ = id => document.getElementById(id);
 function ageFromTe(te){ if(!te) return null; return Math.max(0, Math.floor(Date.now()/1000 - te)); }
 function isFreshVehicle(te){ const a = ageFromTe(te); return a == null || a <= MAX_VEHICLE_AGE; }
-function isActiveIv(it){ const a = ageFromTe(it.te); return a == null || a <= ivMapMaxAge; }
-function isHistoryIv(it){ const a = ageFromTe(it.te); return a != null && a > ivMapMaxAge; }
+function isActiveIv(it){ if(ivMapMaxAge === 0) return true; const a = ageFromTe(it.te); return a == null || a <= ivMapMaxAge; }
+function isHistoryIv(it){ if(ivMapMaxAge === 0) return false; const a = ageFromTe(it.te); return a != null && a > ivMapMaxAge; }
 function ageCls(a){ if(a==null) return 's'; if(a<=600) return 'g'; if(a<=3600) return 'o'; return 'r'; }
 function ago(a){ if(a==null) return '—'; if(a<60) return a+'s'; if(a<3600) return Math.floor(a/60)+'m'; if(a<86400) return Math.floor(a/3600)+'h'; return Math.floor(a/86400)+'d'; }
 function minAge(d){
@@ -1017,8 +1034,21 @@ function renderList(){
     $('cnt').textContent = arr.length + ' društev';
     if(!arr.length){ $('list').innerHTML='<div id="empty">Ni ustreznih društev za izbrane filtre.</div>'; return; }
 
+    const activeIvs = IVD.filter(isActiveIv);
+    let pinHtml = '';
+    if(!q && activeIvs.length){
+      pinHtml += '<div class="sec-pin"><span>Aktivne intervencije ('+activeIvs.length+')</span><button id="btnAllIv">Prikaži vse →</button></div>';
+      pinHtml += activeIvs.slice(0, 3).map(it => {
+        const a = ageFromTe(it.te);
+        return '<div class="row iv-card" data-pin-iv="'+esc(it.id)+'"><div class="bar" style="background:var(--accent)"></div>'+
+          '<div class="main"><div class="nm">'+(it.lat!=null?'📍 ':'')+esc(it.dept||'')+' <span class="tag real">V ŽIVO</span></div>'+
+          '<div class="meta"><span>'+esc(it.time||'')+'</span><span class="tag '+ageCls(a)+'">'+ago(a)+'</span></div>'+
+          '<div style="color:#e2e8f0;font-size:11.5px;margin-top:2px">'+esc((it.text||'').slice(0,95))+'</div></div></div>';
+      }).join('');
+    }
+
     const shown = arr.slice(0, 300);
-    $('list').innerHTML = shown.map(d => {
+    $('list').innerHTML = pinHtml + shown.map(d => {
       const a = minAge(d), cls = ageCls(a);
       const freshMk = (d.mk||[]).filter(m=>isFreshVehicle(m.te));
       const ntr = (d.tr||[]).filter(t=>isFreshVehicle(t.te)).length;
@@ -1034,7 +1064,17 @@ function renderList(){
         (vPrev ? '<div class="veh-prev">'+vPrev+'</div>' : '')+'</div></div>';
     }).join('') + (arr.length>300 ? '<div id="empty">Prikazanih prvih 300 od '+arr.length+' — zožite iskanje</div>' : '');
 
-    $('list').querySelectorAll('.row').forEach(el => {
+    if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
+    $('list').querySelectorAll('[data-pin-iv]').forEach(el => {
+      el.onclick = () => {
+        const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
+        if(!it) return;
+        openIvDetail(it);
+        if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+      };
+    });
+
+    $('list').querySelectorAll('.row[data-nm]').forEach(el => {
       el.onclick = () => {
         const nm = el.dataset.nm;
         selectedKey = 'u:'+nm;
@@ -1074,7 +1114,17 @@ function renderList(){
         (it.naslov ? '<div style="color:var(--muted);font-size:11px;margin-top:2px">'+esc(it.naslov)+'</div>' : '')+'</div></div>';
     }).join('');
 
-    $('list').querySelectorAll('.row').forEach(el => {
+    if($('btnAllIv')) $('btnAllIv').onclick = () => switchTab('i');
+    $('list').querySelectorAll('[data-pin-iv]').forEach(el => {
+      el.onclick = () => {
+        const it = IVD.find(x => String(x.id) === String(el.dataset.pinIv));
+        if(!it) return;
+        openIvDetail(it);
+        if(it.lat!=null){ const p=[it.lat, it.lon]; setFollow(p); map.setView(p, 15); }
+      };
+    });
+
+    $('list').querySelectorAll('.row[data-nm]').forEach(el => {
       el.onclick = () => {
         const id = el.dataset.iv;
         selectedKey = TAB+':'+id;
@@ -1159,7 +1209,7 @@ function switchTab(t){
 $('tab_u').onclick = () => switchTab('u');
 $('tab_i').onclick = () => switchTab('i');
 $('tab_h').onclick = () => switchTab('h');
-$('ivAgeSel').onchange = e => { ivMapMaxAge = parseInt(e.target.value, 10) || 3600; renderAll(); };
+$('ivAgeSel').onchange = e => { ivMapMaxAge = parseInt(e.target.value, 10); if(isNaN(ivMapMaxAge)) ivMapMaxAge = 21600; renderAll(); };
 $('q').oninput = () => renderList();
 $('qClear').onclick = () => { $('q').value=''; renderList(); $('q').focus(); };
 $('sortSel').onchange = e => { sortBy = e.target.value; renderList(); };
