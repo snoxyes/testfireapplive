@@ -977,6 +977,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
         <span class="pill" data-cf="FireApp">FireApp</span>
         <span class="pill" data-cf="EAResponder">EAResponder</span>
         <span class="pill" data-cf="active">Samo aktivne</span>
+        <span class="pill" data-cf="today">Zgodovina Vseh</span>
         <input type="search" id="cq" placeholder="Išči intervencijo, društvo ali naslov…" style="width:240px;margin-left:auto;padding:6px 10px">
         <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
       </div>
@@ -1060,6 +1061,7 @@ let ST = null, IVD = [], EAD = [], TAB = 'u', fitted = false, stHash = '', follo
 let uFilter = 'all', iFilter = 'all', cFilter = 'all', sortBy = 'recent', ivMapMaxAge = 7200;
 let soundOn = false, seenIvIds = null, toastTimer = null;
 const unitPosCache = new Map();
+const comboMovingHold = new Map();
 const layersOn = {units:false, tracks:true, iv:true, stations:false, labels:true};
 
 const $ = id => document.getElementById(id);
@@ -1551,31 +1553,50 @@ function renderCombo(){
 
   comboIvLayer.clearLayers();
   comboUnitLayer.clearLayers();
+  const nowMs = Date.now();
   for(const d of (ST && ST.departments) || []){
     for(const m of d.mk || []){
       if(!isFreshVehicle(m.te)) continue;
       const uKey = (d.did||d.name)+':'+(m.id||m.title);
       const cached = unitPosCache.get(uKey);
       let spd = (m.speed != null && m.speed !== '') ? Number(m.speed) : (cached ? cached.speed : null);
-      if(spd == null || isNaN(spd) || spd <= 0) continue;
-      const a = ageFromTe(m.te), cls = ageCls(a);
-      const lbl = '<div class="veh-lbl '+cls+'"><span class="sp" style="color:#4ade80;font-weight:800">'+esc(spd)+' km/h</span>'+(a!=null?' · '+ago(a):'')+'</div>';
-      const icon = L.divIcon({
-        className:'',
-        html:'<div class="veh-wrap"><div class="veh-pin '+cls+'"><span class="v-dot"></span></div>'+lbl+'</div>',
-        iconSize:[18,18], iconAnchor:[9,9]
-      });
-      const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
-        '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span><span><b>'+esc(spd)+'</b> km/h</span>'+(m.tt?'<span class="tt-sub">'+esc(m.tt)+'</span>':'')+'</div></div>';
-      L.marker([m.lat, m.lon], {icon})
-        .bindTooltip(ttHtml, {direction:'top', offset:[0,-14], opacity:1})
-        .addTo(comboUnitLayer);
+      if(spd != null && !isNaN(spd) && spd > 0){
+        comboMovingHold.set(uKey, {m, d, spd, lastSeenMs: nowMs});
+      }
     }
   }
+  for(const [uKey, item] of comboMovingHold.entries()){
+    if(nowMs - item.lastSeenMs > 120000){ comboMovingHold.delete(uKey); continue; }
+    const {m, d, spd} = item;
+    const a = ageFromTe(m.te), cls = ageCls(a);
+    const lbl = '<div class="veh-lbl '+cls+'"><span class="sp" style="color:#4ade80;font-weight:800">'+esc(spd)+' km/h</span>'+(a!=null?' · '+ago(a):'')+'</div>';
+    const icon = L.divIcon({
+      className:'',
+      html:'<div class="veh-wrap"><div class="veh-pin '+cls+'"><span class="v-dot"></span></div>'+lbl+'</div>',
+      iconSize:[18,18], iconAnchor:[9,9]
+    });
+    const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
+      '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span><span><b>'+esc(spd)+'</b> km/h</span>'+(m.tt?'<span class="tt-sub">'+esc(m.tt)+'</span>':'')+'</div></div>';
+    L.marker([m.lat, m.lon], {icon})
+      .bindTooltip(ttHtml, {direction:'top', offset:[0,-14], opacity:1})
+      .addTo(comboUnitLayer);
+  }
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  const isToday = it => {
+    if(it.te){
+      const d = new Date(it.te * 1000).toLocaleDateString('sv-SE');
+      if(d === todayStr) return true;
+    }
+    return (it.time||'').slice(0,10) === todayStr;
+  };
   for(const it of all){
     if(it.lat == null || it.lon == null) continue;
     const a = ageFromTe(it.te);
-    if(a != null && a > 10800) continue;
+    if(cFilter === 'today'){
+      if(!isToday(it)) continue;
+    }else{
+      if(a != null && a > 10800) continue;
+    }
     const cat = classifyCategory(it.text);
     const isPulse = (a == null || a <= 1800);
     const icon = L.divIcon({
@@ -1600,6 +1621,7 @@ function renderCombo(){
   let rows = all;
   if(cFilter === 'FireApp' || cFilter === 'EAResponder') rows = rows.filter(x => x.source.includes(cFilter));
   else if(cFilter === 'active') rows = rows.filter(x => !x.closed);
+  else if(cFilter === 'today') rows = rows.filter(isToday);
   if(q) rows = rows.filter(x => (x.text+' '+x.dept+' '+x.naslov+' '+x.source).toLowerCase().includes(q));
   $('cCnt').textContent = rows.length + ' intervencij';
   $('cBody').innerHTML = rows.map(it => {
