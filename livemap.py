@@ -295,23 +295,24 @@ def fresh_snapshot(snap, now=None):
     return out
 
 def merged_interventions(snap, iv_list):
-    """Combine SQLi interventions with tip=='poziv' markers from GPS feeds, deduplicated.
-    If an intervention has no coordinates, fall back to the department's station location."""
+    """Combine SQLi interventions with tip=='poziv' markers from GPS feeds, deduplicated
+    by id and by identical dispatch text within a 30-min window (merging departments)."""
     st_by_name = {}
     for d in snap:
         nm = (d.get("name") or "").strip().lower()
         st = d.get("st") or []
         if nm and st:
             st_by_name[nm] = st[0]
-    seen = set()
+    seen_ids = set()
+    by_event = {}
     out = []
     for it in list(iv_list) + [x for d in snap for x in (d.get("iv") or [])]:
         if IV_CFG["real_only"] and it.get("cls", "real") != "real":
             continue
         k = str(it.get("id") or "") or (it.get("dept", ""), it.get("time", ""), it.get("text", ""))
-        if k in seen:
+        if k in seen_ids:
             continue
-        seen.add(k)
+        seen_ids.add(k)
         if it.get("lat") is None or it.get("lon") is None:
             dept_str = (it.get("dept") or "").strip().lower()
             cand = st_by_name.get(dept_str)
@@ -322,13 +323,111 @@ def merged_interventions(snap, iv_list):
             if cand:
                 it = dict(it)
                 it["lat"] = cand["lat"]; it["lon"] = cand["lon"]; it["approx"] = True
-        out.append(it)
+        norm_txt = re.sub(r"\s+", " ", (it.get("text") or "").strip().lower())
+        ev_key = (norm_txt, int((it.get("te") or 0) // 1800)) if norm_txt else ("id", k)
+        if ev_key in by_event:
+            prev = by_event[ev_key]
+            existing_depts = [p.strip() for p in (prev.get("dept") or "").split(",") if p.strip()]
+            for p in (it.get("dept") or "").split(","):
+                p = p.strip()
+                if p and p not in existing_depts:
+                    existing_depts.append(p)
+            prev["dept"] = ", ".join(existing_depts)
+            if (prev.get("lat") is None or prev.get("approx")) and it.get("lat") is not None and not it.get("approx"):
+                prev["lat"] = it["lat"]; prev["lon"] = it["lon"]; prev["approx"] = False
+            if not prev.get("naslov") and it.get("naslov"):
+                prev["naslov"] = it["naslov"]
+            if (it.get("te") or 0) > (prev.get("te") or 0):
+                prev["te"] = it["te"]; prev["time"] = it.get("time", prev.get("time", ""))
+        else:
+            rec = dict(it)
+            by_event[ev_key] = rec
+            out.append(rec)
     out.sort(key=lambda x: x.get("te") or 0, reverse=True)
     return out
 POLLER = None
 IV_LOCK = threading.Lock()
 IV = {"data": [], "ts": 0}
 IV_CFG = {"enabled": True, "real_only": True, "limit": 60}
+
+EA_DEPTS = {
+    339: "LAŠKO - PGD", 389: "DONAČKA GORA - PGD", 390: "ROGATEC - PGD", 583: "CERKLJE - PGD",
+    704: "RADLJE OB DRAVI - PGD", 1001: "DVORJANE - PGD", 1002: "KORENA - PGD", 1004: "HOČE - PGD",
+    1045: "PALOMA - SLADKI VRH - PGD", 1178: "SVETA ANA - PGD", 1240: "SLOVENSKA BISTRICA - PGD",
+    1662: "ŠEMPETER - PGD", 6803: "CELJE - PGE", 6809: "JZ GB MARIBOR - PGE",
+    6812: "KOROŠKI GASILSKI ZAVOD - PGE", 7026: "CZR DOMŽALE - PGE"
+}
+EA_URL = "https://us-central1-emergencyassist-net.cloudfunctions.net/getDepartmentOpenLocations"
+EA_LOCK = threading.Lock()
+EA_IV = {"data": [], "ts": 0}
+
+def _iso_epoch(s):
+    if not s: return None
+    try:
+        dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        if dt.tzinfo is None: dt = dt.replace(tzinfo=LOCAL_TZ)
+        return int(dt.timestamp())
+    except Exception:
+        return None
+
+def fetch_ea_interventions():
+    from concurrent.futures import ThreadPoolExecutor
+    def _one(item):
+        ezr_id, dname = item
+        try:
+            req = urllib.request.Request(
+                EA_URL,
+                data=json.dumps({"data": {"ezrId": ezr_id}}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+            )
+            body = urllib.request.urlopen(req, timeout=12, context=CTX).read().decode("utf-8", "ignore")
+            res = json.loads(body).get("result") or {}
+            locs = res.get("locations") or res.get("lokacije") or (res if isinstance(res, list) else [])
+            out = []
+            for inc in locs:
+                if not isinstance(inc, dict): continue
+                lid = str(inc.get("lokacijaId") or inc.get("id") or "")
+                t_iso = inc.get("prijavaCas") or inc.get("nastanekCas") or ""
+                closed = bool(inc.get("zakljucenoReCO") is True)
+                lat = inc.get("wgsLat") or inc.get("lat")
+                lon = inc.get("wgsLon") or inc.get("lon")
+                try:
+                    lat = float(lat) if lat is not None else None
+                    lon = float(lon) if lon is not None else None
+                except Exception:
+                    lat = lon = None
+                out.append({
+                    "id": "ea_" + (lid or f"{ezr_id}_{t_iso}"),
+                    "source": "EAResponder",
+                    "dept": dname,
+                    "time": str(t_iso).replace("T", " ")[:19],
+                    "te": _iso_epoch(t_iso),
+                    "text": clean(inc.get("prijavaBesedilo") or inc.get("opis") or "Intervencija"),
+                    "naslov": clean(inc.get("naziv") or inc.get("naslov") or ""),
+                    "lat": lat, "lon": lon,
+                    "closed": closed,
+                    "status": "Zaključeno (ReCO)" if closed else "Aktivna"
+                })
+            return out
+        except Exception:
+            return []
+    seen = set(); merged = []
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for chunk in ex.map(_one, EA_DEPTS.items()):
+            for it in chunk:
+                if it["id"] in seen: continue
+                seen.add(it["id"]); merged.append(it)
+    merged.sort(key=lambda x: x.get("te") or 0, reverse=True)
+    return merged
+
+def ea_loop():
+    while True:
+        try:
+            items = fetch_ea_interventions()
+            with EA_LOCK: EA_IV["data"] = items; EA_IV["ts"] = time.time()
+        except Exception:
+            pass
+        time.sleep(60)
 
 def iv_loop():
     while True:
@@ -373,11 +472,13 @@ class Handler(BaseHTTPRequestHandler):
             active = sum(1 for d in snap if (d.get("mk") or d.get("tr")))
             with IV_LOCK:
                 iv = merged_interventions(snap, IV["data"]); ivts = IV["ts"]
+            with EA_LOCK:
+                ea = list(EA_IV["data"])
             payload = {"now": now, "cycle": cyc,
                        "stats": {"departments": len(snap), "updated": updated, "units": units,
                                  "tracks": tracks, "active_depts": active,
                                  "interventions": len(iv), "iv_age": int(now - ivts) if ivts else None},
-                       "departments": snap, "interventions": iv}
+                       "departments": snap, "interventions": iv, "ea_interventions": ea}
             self._send(200, json.dumps(payload, ensure_ascii=False), "application/json; charset=utf-8"); return
         if u.path == "/api/interventions":
             with IV_LOCK:
@@ -442,6 +543,21 @@ a{color:var(--cyan);text-decoration:none}
 .sw-btn.on{background:var(--cyan);color:#05080f}
 #eaView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1180;display:none;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#0b1120}
 #eaView iframe{width:100%;height:100%;border:0;display:block}
+#comboView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1170;display:flex;flex-direction:column;gap:10px}
+#comboMapWrap{position:relative;flex:1.25;min-height:240px;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#060a11}
+#comboMap{width:100%;height:100%}
+#comboPanel{flex:1;min-height:200px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(22px);overflow:hidden}
+.c-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.c-head .c-title{font-weight:800;font-size:13.5px;color:#fff;margin-right:4px}
+.c-tbl-wrap{flex:1;overflow:auto}
+.c-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.c-tbl th{position:sticky;top:0;background:rgba(10,15,26,.96);color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);z-index:2}
+.c-tbl td{padding:8px 12px;border-bottom:1px solid rgba(148,163,184,.08);vertical-align:top}
+.c-tbl tr{cursor:pointer;transition:background .12s}
+.c-tbl tr:hover{background:rgba(30,41,59,.65)}
+.src-b{padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800;letter-spacing:.3px;display:inline-block;white-space:nowrap}
+.src-fa{background:rgba(255,59,92,.2);color:#ff8da1;border:1px solid rgba(255,59,92,.4)}
+.src-ea{background:rgba(56,189,248,.18);color:#7dd3fc;border:1px solid rgba(56,189,248,.4)}
 .conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
  background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
 .conn.err{background:rgba(255,59,92,.14);color:#ff7d90;border-color:rgba(255,59,92,.35)}
@@ -700,7 +816,8 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
     FireApp <span class="sub">SLOVENIJA</span>
   </div>
   <div class="app-sw">
-    <button class="sw-btn on" id="navFire">FireApp</button>
+    <button class="sw-btn on" id="navCombo">ZDRUŽENO</button>
+    <button class="sw-btn" id="navFire">FireApp</button>
     <button class="sw-btn" id="navEa">EAResponder</button>
   </div>
   <span class="conn" id="connPill"><span class="c-dot"></span><span id="connTxt">Povezano</span></span>
@@ -800,6 +917,26 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   </div>
 
   <div id="map"></div>
+  <div id="comboView">
+    <div id="comboMapWrap"><div id="comboMap"></div></div>
+    <div id="comboPanel">
+      <div class="c-head">
+        <span class="c-title">Združene intervencije</span>
+        <span class="pill on" data-cf="all">Vsi viri</span>
+        <span class="pill" data-cf="FireApp">FireApp</span>
+        <span class="pill" data-cf="EAResponder">EAResponder</span>
+        <span class="pill" data-cf="active">Samo aktivne</span>
+        <input type="search" id="cq" placeholder="Išči intervencijo, društvo ali naslov…" style="width:240px;margin-left:auto;padding:6px 10px">
+        <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
+      </div>
+      <div class="c-tbl-wrap scroll">
+        <table class="c-tbl">
+          <thead><tr><th>Vir</th><th>Stanje</th><th>Opis intervencije</th><th>Društvo &amp; Naslov</th><th>Čas</th></tr></thead>
+          <tbody id="cBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
   <div id="eaView"><iframe id="eaFrame"></iframe></div>
   <button id="mobOpenBtn">☰ Seznam &amp; Filtri</button>
 
@@ -821,9 +958,9 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   </div>
 
   <div id="basemapBar">
-    <button class="bm-btn" data-bm="sat">Satelit</button>
+    <button class="bm-btn on" data-bm="sat">Satelit + Meje</button>
     <button class="bm-btn" data-bm="topo">Topo</button>
-    <button class="bm-btn on" data-bm="osm">OSM</button>
+    <button class="bm-btn" data-bm="osm">OSM</button>
   </div>
 
   <div id="legend">
@@ -846,7 +983,7 @@ const MAX_VEHICLE_AGE = 3600; // 1 hour strict frontend cutoff
 const BASEMAPS = {
   sat: L.layerGroup([
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19}),
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})
+    L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})
   ]),
   topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, subdomains:'abc'}),
   osm: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, subdomains:'abc'})
@@ -854,7 +991,15 @@ const BASEMAPS = {
 
 const map = L.map('map', {zoomControl:false, attributionControl:false}).setView([46.12, 14.9], 8);
 L.control.zoom({position:'bottomright'}).addTo(map);
-let activeBM = BASEMAPS.osm.addTo(map);
+let activeBM = BASEMAPS.sat.addTo(map);
+
+const comboMap = L.map('comboMap', {zoomControl:false, attributionControl:false}).setView([46.12, 14.9], 8);
+L.control.zoom({position:'bottomright'}).addTo(comboMap);
+L.layerGroup([
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19}),
+  L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})
+]).addTo(comboMap);
+const comboIvLayer = L.layerGroup().addTo(comboMap);
 
 const cv = L.canvas({padding:0.4});
 const stLayer = L.layerGroup().addTo(map),
@@ -863,8 +1008,8 @@ const stLayer = L.layerGroup().addTo(map),
       ivLayer = L.layerGroup().addTo(map),
       histLayer = L.layerGroup().addTo(map);
 
-let ST = null, IVD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
-let uFilter = 'all', iFilter = 'all', sortBy = 'recent', ivMapMaxAge = 7200;
+let ST = null, IVD = [], EAD = [], TAB = 'u', fitted = false, stHash = '', follow = null, selectedKey = null;
+let uFilter = 'all', iFilter = 'all', cFilter = 'all', sortBy = 'recent', ivMapMaxAge = 7200;
 let soundOn = false, seenIvIds = null, toastTimer = null;
 const unitPosCache = new Map();
 const layersOn = {units:false, tracks:true, iv:true, stations:false, labels:true};
@@ -1295,12 +1440,98 @@ function renderStats(){
   $('ptxt').textContent = 'osveženo ' + (s.updated||0) + ' / ' + (s.departments||0) + ' društev (' + pct + '%)';
 }
 
-function renderAll(){ renderStats(); renderMap(); renderList(); }
+function renderCombo(){
+  const raw = [];
+  for(const it of IVD){
+    const hist = isHistoryIv(it);
+    raw.push({
+      id: 'fa_' + it.id, source: 'FireApp', dept: it.dept || '', time: it.time || '', te: it.te,
+      text: it.text || '', naslov: it.naslov || '', lat: it.lat, lon: it.lon,
+      closed: hist, status: hist ? 'Zgodovina' : 'V ŽIVO'
+    });
+  }
+  for(const it of EAD){
+    raw.push({
+      id: it.id, source: 'EAResponder', dept: it.dept || '', time: it.time || '', te: it.te,
+      text: it.text || '', naslov: it.naslov || '', lat: it.lat, lon: it.lon,
+      closed: !!it.closed, status: it.status || (it.closed ? 'Zaključeno (ReCO)' : 'Aktivna')
+    });
+  }
+  const byEv = new Map(), all = [];
+  for(const it of raw){
+    const nt = (it.text||'').trim().toLowerCase().replace(/\s+/g,' ');
+    const ek = nt ? (nt + '|' + Math.floor((it.te||0)/1800)) : it.id;
+    if(byEv.has(ek)){
+      const p = byEv.get(ek);
+      const ds = (p.dept||'').split(',').map(x=>x.trim()).filter(Boolean);
+      for(const d of (it.dept||'').split(',').map(x=>x.trim()).filter(Boolean)){
+        if(!ds.includes(d)) ds.push(d);
+      }
+      p.dept = ds.join(', ');
+      if(!p.source.includes(it.source)) p.source = p.source + ' + ' + it.source;
+      if(p.lat==null && it.lat!=null){ p.lat=it.lat; p.lon=it.lon; }
+      if(!p.naslov && it.naslov) p.naslov = it.naslov;
+    }else{
+      const c = Object.assign({}, it);
+      byEv.set(ek, c);
+      all.push(c);
+    }
+  }
+  all.sort((a,b) => (b.te||0) - (a.te||0));
+
+  comboIvLayer.clearLayers();
+  for(const it of all){
+    if(it.lat == null || it.lon == null) continue;
+    if(it.source === 'FireApp' && it.closed) continue;
+    const a = ageFromTe(it.te);
+    const isOld = (a != null && a > 1800) || it.closed;
+    const shortTxt = ivShort(it, 36);
+    const icon = L.divIcon({
+      className:'',
+      html:'<div class="iv-wrap"><div class="iv-pin'+(isOld?' old':'')+'"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div><div class="iv-lbl'+(isOld?' old':'')+'" style="max-width:210px">'+esc(shortTxt)+'</div></div>',
+      iconSize:[38,38], iconAnchor:[19,19]
+    });
+    const srcB = '<span class="src-b '+(it.source==='FireApp'?'src-fa':'src-ea')+'">'+it.source+'</span>';
+    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(ivShort(it, 65))+'</div>'+
+      '<div class="tt-row">'+srcB+'<span class="tag '+(it.closed?'s':'real')+'">'+esc(it.status)+'</span></div>'+
+      '<div class="tt-sub" style="margin-top:3px">'+esc(it.dept)+(it.time?' · '+esc(it.time):'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
+      (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
+    L.marker([it.lat, it.lon], {icon})
+      .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
+      .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div style="margin:4px 0">'+srcB+'</div><div class="pm">'+esc(it.dept)+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text)+'</div>'+(it.naslov?'<div class="pm">📍 '+esc(it.naslov)+'</div>':'')+'</div>')
+      .addTo(comboIvLayer);
+  }
+
+  const q = ($('cq').value||'').trim().toLowerCase();
+  let rows = all;
+  if(cFilter === 'FireApp' || cFilter === 'EAResponder') rows = rows.filter(x => x.source === cFilter);
+  else if(cFilter === 'active') rows = rows.filter(x => !x.closed);
+  if(q) rows = rows.filter(x => (x.text+' '+x.dept+' '+x.naslov+' '+x.source).toLowerCase().includes(q));
+  $('cCnt').textContent = rows.length + ' intervencij';
+  $('cBody').innerHTML = rows.map(it => {
+    const a = ageFromTe(it.te);
+    const srcB = '<span class="src-b '+(it.source==='FireApp'?'src-fa':'src-ea')+'">'+it.source+'</span>';
+    const stB = '<span class="tag '+(it.closed?'s':'real')+'">'+esc(it.status)+'</span>';
+    return '<tr data-cid="'+esc(it.id)+'"><td>'+srcB+'</td><td>'+stB+'</td>'+
+      '<td><b style="color:#f8fafc">'+esc(ivShort(it, 75))+'</b></td>'+
+      '<td><div>'+esc(it.dept)+'</div>'+(it.naslov?'<div style="color:var(--muted);font-size:11px">📍 '+esc(it.naslov)+'</div>':'')+'</td>'+
+      '<td style="white-space:nowrap;font-family:var(--mono);font-size:11px">'+esc(it.time||'')+(a!=null?' <span class="tag '+ageCls(a)+'">'+ago(a)+'</span>':'')+'</td></tr>';
+  }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px">Ni intervencij za izbrani filter.</td></tr>';
+
+  $('cBody').querySelectorAll('tr[data-cid]').forEach(tr => {
+    tr.onclick = () => {
+      const it = all.find(x => x.id === tr.dataset.cid);
+      if(it && it.lat != null && it.lon != null) comboMap.setView([it.lat, it.lon], 15);
+    };
+  });
+}
+
+function renderAll(){ renderStats(); renderMap(); renderList(); renderCombo(); }
 
 async function poll(){
   try{
     const d = await fetch('/api/state', {cache:'no-store'}).then(r => r.json());
-    ST = d; IVD = d.interventions||[];
+    ST = d; IVD = d.interventions||[]; EAD = d.ea_interventions||[];
     if(seenIvIds === null){
       seenIvIds = new Set(IVD.map(x => String(x.id)));
     }else{
@@ -1339,16 +1570,29 @@ function switchTab(t){
 }
 
 /* Event Bindings */
-$('navFire').onclick = () => {
-  $('navFire').classList.add('on'); $('navEa').classList.remove('on');
-  $('eaView').style.display = 'none';
-};
-$('navEa').onclick = () => {
-  $('navEa').classList.add('on'); $('navFire').classList.remove('on');
-  const f = $('eaFrame');
-  if(!f.getAttribute('src')) f.setAttribute('src', '/earesponder');
-  $('eaView').style.display = 'block';
-};
+function setAppTab(mode){
+  $('navCombo').classList.toggle('on', mode==='combo');
+  $('navFire').classList.toggle('on', mode==='fire');
+  $('navEa').classList.toggle('on', mode==='ea');
+  $('comboView').style.display = mode==='combo' ? 'flex' : 'none';
+  $('eaView').style.display = mode==='ea' ? 'block' : 'none';
+  if(mode==='ea'){
+    const f = $('eaFrame');
+    if(!f.getAttribute('src')) f.setAttribute('src', '/earesponder');
+  }
+  if(mode==='combo') setTimeout(()=>comboMap.invalidateSize(), 60);
+  if(mode==='fire') setTimeout(()=>map.invalidateSize(), 60);
+}
+$('navCombo').onclick = () => setAppTab('combo');
+$('navFire').onclick = () => setAppTab('fire');
+$('navEa').onclick = () => setAppTab('ea');
+$('cq').oninput = () => renderCombo();
+document.querySelectorAll('#comboPanel .pill').forEach(p => {
+  p.onclick = () => {
+    document.querySelectorAll('#comboPanel .pill').forEach(x => x.classList.remove('on'));
+    p.classList.add('on'); cFilter = p.dataset.cf; renderCombo();
+  };
+});
 $('tab_u').onclick = () => switchTab('u');
 $('tab_i').onclick = () => switchTab('i');
 $('tab_h').onclick = () => switchTab('h');
@@ -1467,6 +1711,7 @@ def main():
     IV_CFG["enabled"] = not args.no_interventions
     IV_CFG["real_only"] = not args.show_drills
     threading.Thread(target=iv_loop, daemon=True).start()
+    threading.Thread(target=ea_loop, daemon=True).start()
 
     print("=" * 64)
     print("National Live Dashboard:  http://%s:%d" % (args.host, args.port))

@@ -1184,9 +1184,14 @@ let map=null, markerLayer=null;
 function initMap(){
   if(typeof L==='undefined'){ $('#map').innerHTML='<div class="empty">Map library (Leaflet) could not load — offline? The table still works.</div>'; return; }
   map = L.map('map', {zoomControl:true, attributionControl:true}).setView([46.15,14.9], 8);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom:19, attribution:'&copy; OpenStreetMap contributors'
-  }).addTo(map);
+  L.layerGroup([
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom:19, attribution:'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, CNES/Airbus DS'
+    }),
+    L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom:19
+    })
+  ]).addTo(map);
   markerLayer = L.layerGroup().addTo(map);
 }
 function popupHtml(inc){
