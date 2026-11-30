@@ -323,7 +323,7 @@ def merged_interventions(snap, iv_list):
             if cand:
                 it = dict(it)
                 it["lat"] = cand["lat"]; it["lon"] = cand["lon"]; it["approx"] = True
-        norm_txt = re.sub(r"[^a-z0-9čšžćđ]", "", (it.get("text") or "").lower())[:32]
+        norm_txt = re.sub(r"[^a-z0-9čšžćđ]", "", (it.get("text") or "").lower())[:24]
         ev_key = (norm_txt, int((it.get("te") or 0) // 1800)) if norm_txt else ("id", k)
         if ev_key in by_event:
             prev = by_event[ev_key]
@@ -1503,7 +1503,7 @@ const CATS = {
 function classifyCategory(t){
   const s = (t||'').toLowerCase();
   if(/požar|pozar|gori|dim|ogenj|peč|dimnik|eksplod/.test(s)) return CATS.pozar;
-  if(/prometn|nesreč|trč|vozil|avto|cest|\bpn\b/.test(s)) return CATS.prometna;
+  if(/prometn|nesreč|trč|vozil|avto|avtocest|\bpn\b/.test(s)) return CATS.prometna;
   if(/aed|infarkt|neodziv|utrip|nmp|reševalc|posredovalc|slabost|padec/.test(s)) return CATS.aed;
   if(/reševanj|odpiranj|vrat|dvigal/.test(s)) return CATS.resevanje;
   if(/tehnič|voda|pušč|plin|elektro|strop|črpanj/.test(s)) return CATS.tehnicna;
@@ -1531,7 +1531,7 @@ function renderCombo(){
   }
   const byEv = new Map(), all = [];
   for(const it of raw){
-    const nt = (it.text||'').toLowerCase().replace(/[^a-z0-9čšžćđ]/g,'').slice(0,32);
+    const nt = (it.text||'').toLowerCase().replace(/[^a-z0-9čšžćđ]/g,'').slice(0,24);
     const ek = nt ? (nt + '|' + Math.floor((it.te||0)/1800)) : it.id;
     if(byEv.has(ek)){
       const p = byEv.get(ek);
