@@ -354,6 +354,13 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/":
             self._send(200, PAGE, "text/html; charset=utf-8"); return
+        if u.path == "/earesponder":
+            import os
+            for p in [os.path.join(os.path.dirname(os.path.abspath(__file__)), "earesponder.html"), "earesponder.html"]:
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        self._send(200, f.read(), "text/html; charset=utf-8"); return
+            self._send(404, "earesponder.html not found", "text/plain"); return
         if u.path == "/health":
             self._send(200, '{"ok":true}', "application/json; charset=utf-8"); return
         if u.path == "/api/state":
@@ -429,6 +436,12 @@ a{color:var(--cyan);text-decoration:none}
 #brand .sub{color:var(--muted);font-weight:700;font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:rgba(148,163,184,.1)}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
 
+.app-sw{display:flex;gap:3px;background:rgba(6,10,17,.7);padding:3px;border-radius:10px;border:1px solid var(--line)}
+.sw-btn{padding:5px 10px;border-radius:7px;border:none;background:transparent;color:var(--muted);font-size:11.5px;font-weight:700;cursor:pointer;transition:all .15s;white-space:nowrap}
+.sw-btn:hover{color:#fff}
+.sw-btn.on{background:var(--cyan);color:#05080f}
+#eaView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1180;display:none;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#0b1120}
+#eaView iframe{width:100%;height:100%;border:0;display:block}
 .conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
  background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
 .conn.err{background:rgba(255,59,92,.14);color:#ff7d90;border-color:rgba(255,59,92,.35)}
@@ -676,6 +689,8 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   .filter-row::-webkit-scrollbar,.layers-bar::-webkit-scrollbar{display:none}
   #detail{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:auto;max-height:52%;border-radius:20px;z-index:1150;transform:translateY(calc(100% + 24px))}
   #detail.open{transform:translateY(0)}
+  #eaView{top:66px;left:6px;right:6px;bottom:6px;border-radius:14px}
+  .sw-btn{padding:4px 8px;font-size:11px}
   #legend{display:none}
 }
 </style></head><body>
@@ -683,6 +698,10 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   <div id="brand">
     <div class="brand-emblem"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></div>
     FireApp <span class="sub">SLOVENIJA</span>
+  </div>
+  <div class="app-sw">
+    <button class="sw-btn on" id="navFire">FireApp</button>
+    <button class="sw-btn" id="navEa">EAResponder</button>
   </div>
   <span class="conn" id="connPill"><span class="c-dot"></span><span id="connTxt">Povezano</span></span>
   <div class="chips">
@@ -781,6 +800,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   </div>
 
   <div id="map"></div>
+  <div id="eaView"><iframe id="eaFrame"></iframe></div>
   <button id="mobOpenBtn">☰ Seznam &amp; Filtri</button>
 
   <div id="detail">
@@ -1319,6 +1339,16 @@ function switchTab(t){
 }
 
 /* Event Bindings */
+$('navFire').onclick = () => {
+  $('navFire').classList.add('on'); $('navEa').classList.remove('on');
+  $('eaView').style.display = 'none';
+};
+$('navEa').onclick = () => {
+  $('navEa').classList.add('on'); $('navFire').classList.remove('on');
+  const f = $('eaFrame');
+  if(!f.getAttribute('src')) f.setAttribute('src', '/earesponder');
+  $('eaView').style.display = 'block';
+};
 $('tab_u').onclick = () => switchTab('u');
 $('tab_i').onclick = () => switchTab('i');
 $('tab_h').onclick = () => switchTab('h');

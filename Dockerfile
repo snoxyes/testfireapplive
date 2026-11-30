@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY livemap.py depts_all.csv ./
+COPY livemap.py depts_all.csv earesponder.html ./
 
 EXPOSE 8080
 
