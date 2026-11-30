@@ -543,21 +543,28 @@ a{color:var(--cyan);text-decoration:none}
 .sw-btn.on{background:var(--cyan);color:#05080f}
 #eaView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1180;display:none;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#0b1120}
 #eaView iframe{width:100%;height:100%;border:0;display:block}
-#comboView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1170;display:flex;flex-direction:column;gap:10px}
-#comboMapWrap{position:relative;flex:1.25;min-height:240px;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#060a11}
+#comboView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1170;display:flex;flex-direction:column;gap:12px}
+#comboMapWrap{position:relative;flex:1.45;min-height:260px;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
 #comboMap{width:100%;height:100%}
-#comboPanel{flex:1;min-height:200px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(22px);overflow:hidden}
-.c-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.c-head .c-title{font-weight:800;font-size:13.5px;color:#fff;margin-right:4px}
-.c-tbl-wrap{flex:1;overflow:auto}
-.c-tbl{width:100%;border-collapse:collapse;font-size:12px}
-.c-tbl th{position:sticky;top:0;background:rgba(10,15,26,.96);color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);z-index:2}
-.c-tbl td{padding:8px 12px;border-bottom:1px solid rgba(148,163,184,.08);vertical-align:top}
-.c-tbl tr{cursor:pointer;transition:background .12s}
-.c-tbl tr:hover{background:rgba(30,41,59,.65)}
-.src-b{padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800;letter-spacing:.3px;display:inline-block;white-space:nowrap}
-.src-fa{background:rgba(255,59,92,.2);color:#ff8da1;border:1px solid rgba(255,59,92,.4)}
-.src-ea{background:rgba(56,189,248,.18);color:#7dd3fc;border:1px solid rgba(56,189,248,.4)}
+#comboOverlay{position:absolute;top:12px;right:12px;z-index:1000;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;
+ background:var(--panel);border:1px solid rgba(148,163,184,.22);backdrop-filter:blur(16px);box-shadow:var(--shadow);font-size:11.5px;font-weight:700}
+#comboPanel{flex:1;min-height:210px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
+.c-head{padding:11px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(6,10,17,.35)}
+.c-head .c-title{font-weight:800;font-size:14px;color:#fff;margin-right:6px;letter-spacing:-.2px}
+.c-list{flex:1;overflow:auto;padding:10px 14px;display:flex;flex-direction:column;gap:7px}
+.c-item{display:flex;align-items:stretch;gap:12px;padding:11px 14px;border-radius:13px;background:rgba(15,23,42,.52);border:1px solid rgba(148,163,184,.12);cursor:pointer;transition:all .15s}
+.c-item:hover{background:rgba(30,41,59,.82);border-color:rgba(148,163,184,.32);transform:translateY(-1px)}
+.c-item.sel{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.5)}
+.c-item .c-bar{width:4px;border-radius:4px;flex:none;background:var(--accent)}
+.c-item.closed .c-bar{background:var(--slate)}
+.c-item .c-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.c-item .c-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.c-item .c-desc{font-weight:700;font-size:13.5px;color:#f8fafc;line-height:1.35}
+.c-item .c-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+.c-item .c-time{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;flex:none;font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
+.src-b{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.3px;display:inline-block;white-space:nowrap}
+.src-fa{background:rgba(255,59,92,.18);color:#ff8da1;border:1px solid rgba(255,59,92,.4)}
+.src-ea{background:rgba(56,189,248,.16);color:#7dd3fc;border:1px solid rgba(56,189,248,.4)}
 .conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
  background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
 .conn.err{background:rgba(255,59,92,.14);color:#ff7d90;border-color:rgba(255,59,92,.35)}
@@ -918,7 +925,13 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 
   <div id="map"></div>
   <div id="comboView">
-    <div id="comboMapWrap"><div id="comboMap"></div></div>
+    <div id="comboMapWrap">
+      <div id="comboMap"></div>
+      <div id="comboOverlay">
+        <span id="cLiveBadge" style="color:#ff8da1">● 0 aktivnih</span>
+        <button class="icon-btn" id="btnComboFit" style="padding:4px 9px;font-size:11px">⌖ Slovenija</button>
+      </div>
+    </div>
     <div id="comboPanel">
       <div class="c-head">
         <span class="c-title">Združene intervencije</span>
@@ -929,12 +942,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
         <input type="search" id="cq" placeholder="Išči intervencijo, društvo ali naslov…" style="width:240px;margin-left:auto;padding:6px 10px">
         <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
       </div>
-      <div class="c-tbl-wrap scroll">
-        <table class="c-tbl">
-          <thead><tr><th>Vir</th><th>Stanje</th><th>Opis intervencije</th><th>Društvo &amp; Naslov</th><th>Čas</th></tr></thead>
-          <tbody id="cBody"></tbody>
-        </table>
-      </div>
+      <div class="c-list scroll" id="cBody"></div>
     </div>
   </div>
   <div id="eaView"><iframe id="eaFrame"></iframe></div>
@@ -1503,24 +1511,32 @@ function renderCombo(){
   }
 
   const q = ($('cq').value||'').trim().toLowerCase();
+  const activeCnt = all.filter(x => !x.closed).length;
+  $('cLiveBadge').textContent = '● ' + activeCnt + ' aktivnih';
   let rows = all;
-  if(cFilter === 'FireApp' || cFilter === 'EAResponder') rows = rows.filter(x => x.source === cFilter);
+  if(cFilter === 'FireApp' || cFilter === 'EAResponder') rows = rows.filter(x => x.source.includes(cFilter));
   else if(cFilter === 'active') rows = rows.filter(x => !x.closed);
   if(q) rows = rows.filter(x => (x.text+' '+x.dept+' '+x.naslov+' '+x.source).toLowerCase().includes(q));
   $('cCnt').textContent = rows.length + ' intervencij';
   $('cBody').innerHTML = rows.map(it => {
     const a = ageFromTe(it.te);
-    const srcB = '<span class="src-b '+(it.source==='FireApp'?'src-fa':'src-ea')+'">'+it.source+'</span>';
+    const srcB = '<span class="src-b '+(it.source.includes('FireApp')?'src-fa':'src-ea')+'">'+esc(it.source)+'</span>';
     const stB = '<span class="tag '+(it.closed?'s':'real')+'">'+esc(it.status)+'</span>';
-    return '<tr data-cid="'+esc(it.id)+'"><td>'+srcB+'</td><td>'+stB+'</td>'+
-      '<td><b style="color:#f8fafc">'+esc(ivShort(it, 75))+'</b></td>'+
-      '<td><div>'+esc(it.dept)+'</div>'+(it.naslov?'<div style="color:var(--muted);font-size:11px">📍 '+esc(it.naslov)+'</div>':'')+'</td>'+
-      '<td style="white-space:nowrap;font-family:var(--mono);font-size:11px">'+esc(it.time||'')+(a!=null?' <span class="tag '+ageCls(a)+'">'+ago(a)+'</span>':'')+'</td></tr>';
-  }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px">Ni intervencij za izbrani filter.</td></tr>';
+    return '<div class="c-item'+(it.closed?' closed':'')+'" data-cid="'+esc(it.id)+'">'+
+      '<div class="c-bar"></div>'+
+      '<div class="c-main">'+
+        '<div class="c-top">'+srcB+stB+'<span class="c-desc">'+esc(ivShort(it, 90))+'</span></div>'+
+        '<div class="c-meta"><span>🚒 '+esc(it.dept)+'</span>'+(it.naslov?'<span>📍 '+esc(it.naslov)+'</span>':'')+'</div>'+
+      '</div>'+
+      '<div class="c-time"><span>'+esc(it.time||'')+'</span>'+(a!=null?'<span class="tag '+ageCls(a)+'">pred '+ago(a)+'</span>':'')+'</div>'+
+    '</div>';
+  }).join('') || '<div style="text-align:center;color:var(--muted);padding:24px">Ni intervencij za izbrani filter.</div>';
 
-  $('cBody').querySelectorAll('tr[data-cid]').forEach(tr => {
-    tr.onclick = () => {
-      const it = all.find(x => x.id === tr.dataset.cid);
+  $('cBody').querySelectorAll('.c-item[data-cid]').forEach(el => {
+    el.onclick = () => {
+      $('cBody').querySelectorAll('.c-item').forEach(x => x.classList.remove('sel'));
+      el.classList.add('sel');
+      const it = all.find(x => x.id === el.dataset.cid);
       if(it && it.lat != null && it.lon != null) comboMap.setView([it.lat, it.lon], 15);
     };
   });
@@ -1586,6 +1602,7 @@ function setAppTab(mode){
 $('navCombo').onclick = () => setAppTab('combo');
 $('navFire').onclick = () => setAppTab('fire');
 $('navEa').onclick = () => setAppTab('ea');
+$('btnComboFit').onclick = () => comboMap.setView([46.12, 14.9], 8);
 $('cq').oninput = () => renderCombo();
 document.querySelectorAll('#comboPanel .pill').forEach(p => {
   p.onclick = () => {
