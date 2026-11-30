@@ -546,16 +546,18 @@ a{color:var(--cyan);text-decoration:none}
 .sw-btn.on{background:var(--cyan);color:#05080f}
 #eaView{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1180;display:none;background:#0b1120}
 #eaView iframe{width:100%;height:100%;border:0;display:block}
-#comboView{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1170;display:block;overflow-y:auto;padding:16px 20px 32px;background:var(--bg)}
-.combo-inner{max-width:1520px;margin:0 auto}
-#comboMapWrap{position:relative;height:56vh;min-height:340px;max-height:600px;width:100%;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
+#comboView{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1170;display:block;overflow-y:auto;padding:14px 18px 36px;background:var(--bg);-webkit-overflow-scrolling:touch}
+.combo-inner{max-width:1560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+#comboMapWrap{position:relative;height:54vh;min-height:360px;max-height:640px;width:100%;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
 #comboMap{width:100%;height:100%}
-#comboOverlay{position:absolute;top:12px;right:12px;z-index:1000;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;
- background:var(--panel);border:1px solid rgba(148,163,184,.22);backdrop-filter:blur(16px);box-shadow:var(--shadow);font-size:11.5px;font-weight:700}
-#comboPanel{margin-top:16px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
-.c-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(6,10,17,.35)}
-.c-head .c-title{font-weight:800;font-size:14px;color:#fff;margin-right:6px;letter-spacing:-.2px}
-.c-list{padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+#comboOverlay{position:absolute;top:12px;right:12px;z-index:1000;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:12px;
+ background:rgba(11,17,32,.88);border:1px solid rgba(148,163,184,.28);backdrop-filter:blur(16px);box-shadow:var(--shadow);font-size:12px;font-weight:700}
+#comboPanel{margin-top:4px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
+.c-head{padding:12px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(6,10,17,.45)}
+.c-title-group{display:flex;align-items:center;gap:8px;margin-right:6px}
+.c-head .c-title{font-weight:800;font-size:15px;color:#fff;letter-spacing:-.2px}
+.c-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.c-list{padding:14px 18px;display:flex;flex-direction:column;gap:10px}
 .c-item{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:14px;background:#0d121d;border:1px solid rgba(148,163,184,.14);cursor:pointer;transition:all .15s}
 .c-item:hover{background:#121928;border-color:rgba(148,163,184,.34);transform:translateY(-1px)}
 .c-item.sel{background:rgba(56,189,248,.09);border-color:rgba(56,189,248,.55)}
@@ -576,7 +578,7 @@ a{color:var(--cyan);text-decoration:none}
 .src-ea{background:rgba(56,189,248,.16);color:#7dd3fc;border:1px solid rgba(56,189,248,.38)}
 
 /* Category Legend & Circular Map Pins */
-.cat-legend{margin-top:10px;padding:10px 14px;border-radius:14px;background:#0d121d;border:1px solid rgba(148,163,184,.14);display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.cat-legend{padding:10px 14px;border-radius:14px;background:#0d121d;border:1px solid rgba(148,163,184,.14);display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .cat-lg{display:inline-flex;align-items:center;gap:6px;font:700 11px/1 'Inter',system-ui;color:#cbd5e1;letter-spacing:.3px}
 .cat-sq{width:10px;height:10px;border-radius:3px;display:inline-block}
 .cat-pin{position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center}
@@ -811,9 +813,9 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   #detail{width:300px}
 }
 @media(max-width:640px){
-  #top{height:54px;padding:0 10px;gap:6px}
+  #top{height:54px;padding:0 8px;gap:6px}
   #wrap{top:54px}
-  #brand{font-size:14px;gap:7px}
+  #brand{font-size:13.5px;gap:6px}
   #brand .sub,#connPill,#clock{display:none}
   .chips{gap:5px}
   .chip{min-width:60px;padding:4px 8px;border-radius:9px}
@@ -834,13 +836,24 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   #detail{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:auto;max-height:52%;border-radius:20px;z-index:1150;transform:translateY(calc(100% + 24px))}
   #detail.open{transform:translateY(0)}
   #eaView{top:0;left:0;right:0;bottom:0;border-radius:0}
-  #comboView{top:0;padding:10px 10px 24px}
-  #comboMapWrap{height:44vh;min-height:260px;border-radius:16px}
-  #comboPanel{margin-top:12px;border-radius:16px}
-  #cq{width:100%!important;margin-left:0!important}
-  .c-item{flex-direction:column;gap:8px;padding:10px 12px}
-  .c-item .c-time{flex-direction:row;align-items:center;justify-content:space-between;width:100%}
-  .sw-btn{padding:4px 8px;font-size:11px}
+  #comboView{top:0;padding:8px 8px 24px}
+  .combo-inner{gap:10px}
+  #comboMapWrap{height:46vh;min-height:280px;border-radius:16px}
+  #comboOverlay{top:8px;right:8px;padding:4px 8px;font-size:11px}
+  .cat-legend{padding:8px 10px;gap:8px 10px;border-radius:12px}
+  .cat-lg{font-size:10px}
+  #comboPanel{margin-top:2px;border-radius:16px}
+  .c-head{padding:10px 12px;gap:8px}
+  .c-title-group{width:100%;justify-content:space-between;margin-right:0}
+  .c-filters{width:100%;overflow-x:auto;padding-bottom:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .c-filters::-webkit-scrollbar{display:none}
+  #cq{width:100%!important;margin-left:0!important;font-size:12px;padding:8px 12px}
+  .c-list{padding:10px 12px;gap:8px}
+  .c-item{padding:12px 12px;gap:6px;border-radius:12px}
+  .c-item .c-desc{font-size:13.5px}
+  .c-zaz{font-size:10px;padding:2px 6px}
+  .c-live{font-size:9.5px;padding:2px 7px}
+  .sw-btn{padding:5px 8px;font-size:11px}
   #legend{display:none}
 }
 </style></head><body>
@@ -972,14 +985,18 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
       </div>
     <div id="comboPanel">
       <div class="c-head">
-        <span class="c-title">Združene intervencije</span>
-        <span class="pill on" data-cf="all">Vsi viri</span>
-        <span class="pill" data-cf="FireApp">FireApp</span>
-        <span class="pill" data-cf="EAResponder">EAResponder</span>
-        <span class="pill" data-cf="active">Samo aktivne</span>
-        <span class="pill" data-cf="today">Zgodovina Vseh</span>
-        <input type="search" id="cq" placeholder="Išči intervencijo, društvo ali naslov…" style="width:240px;margin-left:auto;padding:6px 10px">
-        <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
+        <div class="c-title-group">
+          <span class="c-title">Združene intervencije</span>
+          <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
+        </div>
+        <div class="c-filters">
+          <span class="pill on" data-cf="all">Vsi viri</span>
+          <span class="pill" data-cf="FireApp">FireApp</span>
+          <span class="pill" data-cf="EAResponder">EAResponder</span>
+          <span class="pill" data-cf="active">Samo aktivne</span>
+          <span class="pill" data-cf="today">Zgodovina Vseh</span>
+        </div>
+        <input type="search" id="cq" placeholder="Išči intervencijo, društvo ali naslov…" style="width:240px;margin-left:auto;padding:6px 12px">
       </div>
       <div class="c-list scroll" id="cBody"></div>
     </div>
@@ -1256,7 +1273,9 @@ function renderUnits(depts){
             spd = Math.round(distKm / ((m.te - prev.te) / 3600));
           }
         }
-        if(!layersOn.units && !(spd != null && !isNaN(spd) && spd > 0)){
+        // Če sloj vseh vozil ni vklopljen, prikažemo vozilo samo, če se premika (spd > 0) IN je fix svež (<= 120s)
+        const isMovingLive = (spd != null && !isNaN(spd) && spd > 0 && a != null && a <= 120);
+        if(!layersOn.units && !isMovingLive){
           unitPosCache.set(uKey, {lat:m.lat, lon:m.lon, te:m.te, speed:spd});
           continue;
         }
@@ -1556,7 +1575,8 @@ function renderCombo(){
   const nowMs = Date.now();
   for(const d of (ST && ST.departments) || []){
     for(const m of d.mk || []){
-      if(!isFreshVehicle(m.te)) continue;
+      const a = ageFromTe(m.te);
+      if(a == null || a > 120) continue; // Strogo izgine po 2 minutah (120s), če ni sveže
       const uKey = (d.did||d.name)+':'+(m.id||m.title);
       const cached = unitPosCache.get(uKey);
       let spd = (m.speed != null && m.speed !== '') ? Number(m.speed) : (cached ? cached.speed : null);
@@ -1566,9 +1586,13 @@ function renderCombo(){
     }
   }
   for(const [uKey, item] of comboMovingHold.entries()){
-    if(nowMs - item.lastSeenMs > 120000){ comboMovingHold.delete(uKey); continue; }
     const {m, d, spd} = item;
-    const a = ageFromTe(m.te), cls = ageCls(a);
+    const a = ageFromTe(m.te);
+    if(a == null || a > 120 || nowMs - item.lastSeenMs > 120000){
+      comboMovingHold.delete(uKey);
+      continue;
+    }
+    const cls = ageCls(a);
     const lbl = '<div class="veh-lbl '+cls+'"><span class="sp" style="color:#4ade80;font-weight:800">'+esc(spd)+' km/h</span>'+(a!=null?' · '+ago(a):'')+'</div>';
     const icon = L.divIcon({
       className:'',
