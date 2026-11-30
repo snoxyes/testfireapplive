@@ -386,16 +386,14 @@
     </div>
     <div class="grow"></div>
     <label class="switch" title="Re-query the live Cloud Functions on an interval">
-      <input type="checkbox" id="autoToggle" />
+      <input type="checkbox" id="autoToggle" checked />
       <span class="track"></span>
       <span>Auto-refresh</span>
     </label>
     <div class="field">
       <label for="intervalSel">Interval</label>
       <select id="intervalSel">
-        <option value="15">15 s</option>
-        <option value="30" selected>30 s</option>
-        <option value="60">60 s</option>
+        <option value="60" selected>60 s</option>
         <option value="120">120 s</option>
       </select>
     </div>
@@ -672,9 +670,9 @@ const state = {
   deptNames: {},             // id -> name
   mode: 'snapshot',          // snapshot | live | offline
   lastUpdated: null,
-  autoRefresh: false,
-  intervalSec: 30,
-  nextRefreshAt: null,
+  autoRefresh: true,
+  intervalSec: 60,
+  nextRefreshAt: Date.now() + 60000,
   sortKey: 'started',
   sortDir: 'desc',
   filters: {dept:'all', q:'', type:'all', status:'all'},
