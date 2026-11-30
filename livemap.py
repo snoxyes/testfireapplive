@@ -377,12 +377,17 @@ def fetch_ea_interventions():
         try:
             req = urllib.request.Request(
                 EA_URL,
-                data=json.dumps({"data": {"ezrId": ezr_id}}).encode("utf-8"),
+                data=json.dumps({"data": {"ezrId": str(ezr_id)}}).encode("utf-8"),
                 headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
             )
             body = urllib.request.urlopen(req, timeout=12, context=CTX).read().decode("utf-8", "ignore")
-            res = json.loads(body).get("result") or {}
-            locs = res.get("locations") or res.get("lokacije") or (res if isinstance(res, list) else [])
+            res = json.loads(body).get("result")
+            if isinstance(res, dict):
+                locs = (res.get("data") or {}).get("value") or res.get("locations") or res.get("lokacije") or []
+            elif isinstance(res, list):
+                locs = res
+            else:
+                locs = []
             out = []
             for inc in locs:
                 if not isinstance(inc, dict): continue
@@ -1040,6 +1045,7 @@ L.layerGroup([
   L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:19})
 ]).addTo(comboMap);
 const comboIvLayer = L.layerGroup().addTo(comboMap);
+const comboUnitLayer = L.layerGroup().addTo(comboMap);
 
 const cv = L.canvas({padding:0.4});
 const stLayer = L.layerGroup().addTo(map),
@@ -1542,6 +1548,28 @@ function renderCombo(){
   all.sort((a,b) => (b.te||0) - (a.te||0));
 
   comboIvLayer.clearLayers();
+  comboUnitLayer.clearLayers();
+  for(const d of (ST && ST.departments) || []){
+    for(const m of d.mk || []){
+      if(!isFreshVehicle(m.te)) continue;
+      const uKey = (d.did||d.name)+':'+(m.id||m.title);
+      const cached = unitPosCache.get(uKey);
+      let spd = (m.speed != null && m.speed !== '') ? Number(m.speed) : (cached ? cached.speed : null);
+      if(spd == null || isNaN(spd) || spd <= 0) continue;
+      const a = ageFromTe(m.te), cls = ageCls(a);
+      const lbl = '<div class="veh-lbl '+cls+'"><span class="sp" style="color:#4ade80;font-weight:800">'+esc(spd)+' km/h</span>'+(a!=null?' · '+ago(a):'')+'</div>';
+      const icon = L.divIcon({
+        className:'',
+        html:'<div class="veh-wrap"><div class="veh-pin '+cls+'"><span class="v-dot"></span></div>'+lbl+'</div>',
+        iconSize:[18,18], iconAnchor:[9,9]
+      });
+      const ttHtml = '<div class="tt-card"><div class="tt-h">'+esc(m.title)+'</div><div class="tt-sub">'+esc(d.name)+'</div>'+
+        '<div class="tt-row"><span class="tag '+cls+'">pred '+ago(a)+'</span><span><b>'+esc(spd)+'</b> km/h</span>'+(m.tt?'<span class="tt-sub">'+esc(m.tt)+'</span>':'')+'</div></div>';
+      L.marker([m.lat, m.lon], {icon})
+        .bindTooltip(ttHtml, {direction:'top', offset:[0,-14], opacity:1})
+        .addTo(comboUnitLayer);
+    }
+  }
   for(const it of all){
     if(it.lat == null || it.lon == null) continue;
     if(it.source === 'FireApp' && it.closed) continue;
