@@ -323,7 +323,7 @@ def merged_interventions(snap, iv_list):
             if cand:
                 it = dict(it)
                 it["lat"] = cand["lat"]; it["lon"] = cand["lon"]; it["approx"] = True
-        norm_txt = re.sub(r"\s+", " ", (it.get("text") or "").strip().lower())
+        norm_txt = re.sub(r"[^a-z0-9čšžćđ]", "", (it.get("text") or "").lower())[:32]
         ev_key = (norm_txt, int((it.get("te") or 0) // 1800)) if norm_txt else ("id", k)
         if ev_key in by_event:
             prev = by_event[ev_key]
@@ -543,15 +543,15 @@ a{color:var(--cyan);text-decoration:none}
 .sw-btn.on{background:var(--cyan);color:#05080f}
 #eaView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1180;display:none;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#0b1120}
 #eaView iframe{width:100%;height:100%;border:0;display:block}
-#comboView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1170;display:flex;flex-direction:column;gap:12px}
-#comboMapWrap{position:relative;flex:1.45;min-height:260px;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
+#comboView{position:absolute;top:72px;left:0;right:0;bottom:0;z-index:1170;display:block;overflow-y:auto;padding:12px 16px 28px;background:var(--bg)}
+#comboMapWrap{position:relative;height:56vh;min-height:340px;max-height:600px;width:100%;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
 #comboMap{width:100%;height:100%}
 #comboOverlay{position:absolute;top:12px;right:12px;z-index:1000;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;
  background:var(--panel);border:1px solid rgba(148,163,184,.22);backdrop-filter:blur(16px);box-shadow:var(--shadow);font-size:11.5px;font-weight:700}
-#comboPanel{flex:1;min-height:210px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
-.c-head{padding:11px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(6,10,17,.35)}
+#comboPanel{margin-top:16px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
+.c-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(6,10,17,.35)}
 .c-head .c-title{font-weight:800;font-size:14px;color:#fff;margin-right:6px;letter-spacing:-.2px}
-.c-list{flex:1;overflow:auto;padding:10px 14px;display:flex;flex-direction:column;gap:7px}
+.c-list{padding:12px 16px;display:flex;flex-direction:column;gap:8px}
 .c-item{display:flex;align-items:stretch;gap:12px;padding:11px 14px;border-radius:13px;background:rgba(15,23,42,.52);border:1px solid rgba(148,163,184,.12);cursor:pointer;transition:all .15s}
 .c-item:hover{background:rgba(30,41,59,.82);border-color:rgba(148,163,184,.32);transform:translateY(-1px)}
 .c-item.sel{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.5)}
@@ -701,7 +701,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 .d-btn.sec:hover{background:rgba(148,163,184,.2)}
 
 /* Toast Alert */
-#toast{position:absolute;top:14px;left:50%;transform:translateX(-50%) translateY(-20px);z-index:1300;
+#toast{position:absolute;top:78px;left:50%;transform:translateX(-50%) translateY(-20px);z-index:1300;
  display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;
  background:rgba(255,45,85,.18);border:1px solid rgba(255,59,92,.55);color:#fff;
  backdrop-filter:blur(16px);box-shadow:0 12px 32px rgba(255,45,85,.28);
@@ -813,6 +813,12 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   #detail{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:auto;max-height:52%;border-radius:20px;z-index:1150;transform:translateY(calc(100% + 24px))}
   #detail.open{transform:translateY(0)}
   #eaView{top:66px;left:6px;right:6px;bottom:6px;border-radius:14px}
+  #comboView{top:62px;padding:8px 8px 24px}
+  #comboMapWrap{height:44vh;min-height:260px;border-radius:16px}
+  #comboPanel{margin-top:12px;border-radius:16px}
+  #cq{width:100%!important;margin-left:0!important}
+  .c-item{flex-direction:column;gap:8px;padding:10px 12px}
+  .c-item .c-time{flex-direction:row;align-items:center;justify-content:space-between;width:100%}
   .sw-btn{padding:4px 8px;font-size:11px}
   #legend{display:none}
 }
@@ -1467,7 +1473,7 @@ function renderCombo(){
   }
   const byEv = new Map(), all = [];
   for(const it of raw){
-    const nt = (it.text||'').trim().toLowerCase().replace(/\s+/g,' ');
+    const nt = (it.text||'').toLowerCase().replace(/[^a-z0-9čšžćđ]/g,'').slice(0,32);
     const ek = nt ? (nt + '|' + Math.floor((it.te||0)/1800)) : it.id;
     if(byEv.has(ek)){
       const p = byEv.get(ek);
@@ -1590,7 +1596,7 @@ function setAppTab(mode){
   $('navCombo').classList.toggle('on', mode==='combo');
   $('navFire').classList.toggle('on', mode==='fire');
   $('navEa').classList.toggle('on', mode==='ea');
-  $('comboView').style.display = mode==='combo' ? 'flex' : 'none';
+  $('comboView').style.display = mode==='combo' ? 'block' : 'none';
   $('eaView').style.display = mode==='ea' ? 'block' : 'none';
   if(mode==='ea'){
     const f = $('eaFrame');
