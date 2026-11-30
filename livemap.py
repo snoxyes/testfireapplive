@@ -550,20 +550,34 @@ a{color:var(--cyan);text-decoration:none}
 #comboPanel{margin-top:16px;display:flex;flex-direction:column;background:var(--panel);border:1px solid rgba(148,163,184,.2);border-radius:20px;box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(22px);overflow:hidden}
 .c-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(6,10,17,.35)}
 .c-head .c-title{font-weight:800;font-size:14px;color:#fff;margin-right:6px;letter-spacing:-.2px}
-.c-list{padding:12px 16px;display:flex;flex-direction:column;gap:8px}
-.c-item{display:flex;align-items:stretch;gap:12px;padding:11px 14px;border-radius:13px;background:rgba(15,23,42,.52);border:1px solid rgba(148,163,184,.12);cursor:pointer;transition:all .15s}
-.c-item:hover{background:rgba(30,41,59,.82);border-color:rgba(148,163,184,.32);transform:translateY(-1px)}
-.c-item.sel{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.5)}
-.c-item .c-bar{width:4px;border-radius:4px;flex:none;background:var(--accent)}
-.c-item.closed .c-bar{background:var(--slate)}
-.c-item .c-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-.c-item .c-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.c-item .c-desc{font-weight:700;font-size:13.5px;color:#f8fafc;line-height:1.35}
-.c-item .c-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
-.c-item .c-time{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;flex:none;font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
-.src-b{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.3px;display:inline-block;white-space:nowrap}
-.src-fa{background:rgba(255,59,92,.18);color:#ff8da1;border:1px solid rgba(255,59,92,.4)}
-.src-ea{background:rgba(56,189,248,.16);color:#7dd3fc;border:1px solid rgba(56,189,248,.4)}
+.c-list{padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.c-item{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:14px;background:#0d121d;border:1px solid rgba(148,163,184,.14);cursor:pointer;transition:all .15s}
+.c-item:hover{background:#121928;border-color:rgba(148,163,184,.34);transform:translateY(-1px)}
+.c-item.sel{background:rgba(56,189,248,.09);border-color:rgba(56,189,248,.55)}
+.c-item.closed{opacity:.72}
+.c-item .c-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.c-item .c-top-l{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.c-zaz{padding:3px 8px;border-radius:6px;background:rgba(30,41,59,.75);border:1px solid rgba(148,163,184,.18);color:#94a3b8;font:600 11px/1.2 var(--mono)}
+.c-live{padding:3px 9px;border-radius:6px;background:#e11d48;color:#fff;font:800 10.5px/1.2 'Inter',system-ui;letter-spacing:.3px}
+.c-live.closed{background:#334155;color:#cbd5e1}
+.c-cat-r{display:inline-flex;align-items:center;gap:6px;font:700 11.5px/1 'Inter',system-ui;letter-spacing:.4px;color:#e2e8f0}
+.c-item .c-desc{font-weight:700;font-size:14.5px;color:#f8fafc;line-height:1.4;letter-spacing:.1px}
+.c-item .c-addr{color:#eab308;font-size:12px;font-weight:600;display:flex;align-items:center;gap:5px}
+.c-item .c-dept-lbl{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:#64748b;margin-top:2px}
+.c-item .c-depts{display:flex;gap:6px;flex-wrap:wrap}
+.c-dchip{padding:3px 9px;border-radius:7px;background:rgba(30,41,59,.85);border:1px solid rgba(148,163,184,.2);color:#cbd5e1;font:600 11px/1.3 'Inter',system-ui}
+.src-b{padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;letter-spacing:.3px;display:inline-block;white-space:nowrap}
+.src-fa{background:rgba(255,59,92,.16);color:#ff8da1;border:1px solid rgba(255,59,92,.38)}
+.src-ea{background:rgba(56,189,248,.16);color:#7dd3fc;border:1px solid rgba(56,189,248,.38)}
+
+/* Category Legend & Circular Map Pins */
+.cat-legend{margin-top:10px;padding:10px 14px;border-radius:14px;background:#0d121d;border:1px solid rgba(148,163,184,.14);display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.cat-lg{display:inline-flex;align-items:center;gap:6px;font:700 11px/1 'Inter',system-ui;color:#cbd5e1;letter-spacing:.3px}
+.cat-sq{width:10px;height:10px;border-radius:3px;display:inline-block}
+.cat-pin{position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.cat-pin .c-halo{position:absolute;width:36px;height:36px;border-radius:50%;opacity:.35}
+.cat-pin.pulse .c-halo{animation:radar 1.8s ease-out infinite}
+.cat-pin .c-core{position:relative;width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 3px 12px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;color:#fff}
 .conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
  background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
 .conn.err{background:rgba(255,59,92,.14);color:#ff7d90;border-color:rgba(255,59,92,.35)}
@@ -934,11 +948,21 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
     <div class="combo-inner">
       <div id="comboMapWrap">
       <div id="comboMap"></div>
-      <div id="comboOverlay">
-        <span id="cLiveBadge" style="color:#ff8da1">● 0 aktivnih</span>
-        <button class="icon-btn" id="btnComboFit" style="padding:4px 9px;font-size:11px">⌖ Slovenija</button>
+        <div id="comboOverlay">
+          <span id="cLiveBadge" style="color:#ff8da1">● 0 aktivnih</span>
+          <button class="icon-btn" id="btnComboFit" style="padding:4px 9px;font-size:11px">⌖ Slovenija</button>
+        </div>
       </div>
-    </div>
+      <div class="cat-legend">
+        <span class="cat-lg"><span class="cat-sq" style="background:#f43f5e"></span>POŽAR</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#eab308"></span>PROMETNA</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#6366f1"></span>REŠEVANJE</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#3b82f6"></span>NARAVNA</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#a855f7"></span>TEHNIČNA</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#14b8a6"></span>GORSKA</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#ec4899"></span>AED/NMP</span>
+        <span class="cat-lg"><span class="cat-sq" style="background:#64748b"></span>OSTALO</span>
+      </div>
     <div id="comboPanel">
       <div class="c-head">
         <span class="c-title">Združene intervencije</span>
@@ -1456,6 +1480,28 @@ function renderStats(){
   $('ptxt').textContent = 'osveženo ' + (s.updated||0) + ' / ' + (s.departments||0) + ' društev (' + pct + '%)';
 }
 
+const CATS = {
+  pozar:    {lbl:'POŽAR',     col:'#f43f5e', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg>'},
+  prometna: {lbl:'PROMETNA',  col:'#eab308', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>'},
+  aed:      {lbl:'AED/NMP',   col:'#ec4899', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="2 12 6 12 9 4 15 20 18 12 22 12"/></svg>'},
+  resevanje:{lbl:'REŠEVANJE', col:'#6366f1', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>'},
+  tehnicna: {lbl:'TEHNIČNA',  col:'#a855f7', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'},
+  naravna:  {lbl:'NARAVNA',   col:'#3b82f6', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>'},
+  gorska:   {lbl:'GORSKA',    col:'#14b8a6', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3l4 8 5-5 5 15H2L8 3z"/></svg>'},
+  ostalo:   {lbl:'OSTALO',    col:'#64748b', svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'}
+};
+function classifyCategory(t){
+  const s = (t||'').toLowerCase();
+  if(/požar|pozar|gori|dim|ogenj|peč|dimnik|eksplod/.test(s)) return CATS.pozar;
+  if(/prometn|nesreč|trč|vozil|avto|cest|\bpn\b/.test(s)) return CATS.prometna;
+  if(/aed|infarkt|neodziv|utrip|nmp|reševalc|posredovalc|slabost|padec/.test(s)) return CATS.aed;
+  if(/reševanj|odpiranj|vrat|dvigal/.test(s)) return CATS.resevanje;
+  if(/tehnič|voda|pušč|plin|elektro|strop|črpanj/.test(s)) return CATS.tehnicna;
+  if(/poplav|veter|drev|plaz|toč/.test(s)) return CATS.naravna;
+  if(/gorsk|grs|planin/.test(s)) return CATS.gorska;
+  return CATS.ostalo;
+}
+
 function renderCombo(){
   const raw = [];
   for(const it of IVD){
@@ -1500,21 +1546,21 @@ function renderCombo(){
     if(it.lat == null || it.lon == null) continue;
     if(it.source === 'FireApp' && it.closed) continue;
     const a = ageFromTe(it.te);
-    const isOld = (a != null && a > 1800) || it.closed;
-    const shortTxt = ivShort(it, 36);
+    const cat = classifyCategory(it.text);
+    const isPulse = !it.closed && (a == null || a <= 1800);
     const icon = L.divIcon({
       className:'',
-      html:'<div class="iv-wrap"><div class="iv-pin'+(isOld?' old':'')+'"><span class="ring"></span><span class="core"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.5 3.5 3 5.5 3 9a3 3 0 1 1-6 0c0-1.6.7-3 1.5-4.2C8.2 8.2 7 10.6 7 13a5 5 0 0 0 10 0c0-4.2-2.5-7.4-5-11z"/></svg></span></div><div class="iv-lbl'+(isOld?' old':'')+'" style="max-width:210px">'+esc(shortTxt)+'</div></div>',
-      iconSize:[38,38], iconAnchor:[19,19]
+      html:'<div class="cat-pin'+(isPulse?' pulse':'')+'"><span class="c-halo" style="background:'+cat.col+'"></span><span class="c-core" style="background:'+cat.col+'">'+cat.svg+'</span></div>',
+      iconSize:[36,36], iconAnchor:[18,18]
     });
-    const srcB = '<span class="src-b '+(it.source==='FireApp'?'src-fa':'src-ea')+'">'+it.source+'</span>';
-    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:#ff8da1">'+esc(ivShort(it, 65))+'</div>'+
+    const srcB = '<span class="src-b '+(it.source.includes('FireApp')?'src-fa':'src-ea')+'">'+esc(it.source)+'</span>';
+    const ttHtml = '<div class="tt-card"><div class="tt-h" style="color:'+cat.col+'">'+esc(ivShort(it, 65))+'</div>'+
       '<div class="tt-row">'+srcB+'<span class="tag '+(it.closed?'s':'real')+'">'+esc(it.status)+'</span></div>'+
       '<div class="tt-sub" style="margin-top:3px">'+esc(it.dept)+(it.time?' · '+esc(it.time):'')+(a!=null?' · pred '+ago(a):'')+'</div>'+
-      (it.naslov?'<div class="tt-sub" style="margin-top:2px">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
+      (it.naslov?'<div class="tt-sub" style="margin-top:2px;color:#eab308">📍 '+esc(it.naslov)+'</div>':'')+'</div>';
     L.marker([it.lat, it.lon], {icon})
       .bindTooltip(ttHtml, {direction:'top', offset:[0,-18], opacity:1})
-      .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div style="margin:4px 0">'+srcB+'</div><div class="pm">'+esc(it.dept)+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text)+'</div>'+(it.naslov?'<div class="pm">📍 '+esc(it.naslov)+'</div>':'')+'</div>')
+      .bindPopup('<div class="pop"><div class="pt">'+esc(ivShort(it, 65))+'</div><div style="margin:4px 0">'+srcB+'</div><div class="pm">'+esc(it.dept)+(it.time?' · '+esc(it.time):'')+'</div><div style="margin-top:5px">'+esc(it.text)+'</div>'+(it.naslov?'<div class="pm" style="color:#eab308">📍 '+esc(it.naslov)+'</div>':'')+'</div>')
       .addTo(comboIvLayer);
   }
 
@@ -1528,15 +1574,20 @@ function renderCombo(){
   $('cCnt').textContent = rows.length + ' intervencij';
   $('cBody').innerHTML = rows.map(it => {
     const a = ageFromTe(it.te);
+    const cat = classifyCategory(it.text);
+    const tShort = (it.time||'').slice(11,19) || it.time || '';
     const srcB = '<span class="src-b '+(it.source.includes('FireApp')?'src-fa':'src-ea')+'">'+esc(it.source)+'</span>';
-    const stB = '<span class="tag '+(it.closed?'s':'real')+'">'+esc(it.status)+'</span>';
+    const liveB = '<span class="c-live'+(it.closed?' closed':'')+'">'+(it.closed?esc(it.status):'NOVO V ŽIVO')+'</span>';
+    const depts = (it.dept||'').split(',').map(x=>x.trim()).filter(Boolean);
+    const dChips = depts.map(d=>'<span class="c-dchip">'+esc(d)+'</span>').join('');
     return '<div class="c-item'+(it.closed?' closed':'')+'" data-cid="'+esc(it.id)+'">'+
-      '<div class="c-bar"></div>'+
-      '<div class="c-main">'+
-        '<div class="c-top">'+srcB+stB+'<span class="c-desc">'+esc(ivShort(it, 90))+'</span></div>'+
-        '<div class="c-meta"><span>🚒 '+esc(it.dept)+'</span>'+(it.naslov?'<span>📍 '+esc(it.naslov)+'</span>':'')+'</div>'+
+      '<div class="c-top">'+
+        '<div class="c-top-l"><span class="c-zaz">Zaznano: '+esc(tShort)+(a!=null?' ('+ago(a)+')':'')+'</span>'+liveB+srcB+'</div>'+
+        '<div class="c-cat-r" style="color:'+cat.col+'">'+cat.svg+'<span>'+cat.lbl+'</span></div>'+
       '</div>'+
-      '<div class="c-time"><span>'+esc(it.time||'')+'</span>'+(a!=null?'<span class="tag '+ageCls(a)+'">pred '+ago(a)+'</span>':'')+'</div>'+
+      '<div class="c-desc">'+esc(it.text)+'</div>'+
+      (it.naslov?'<div class="c-addr">📍 '+esc(it.naslov)+'</div>':'')+
+      (dChips?'<div class="c-dept-lbl">DRUŠTVO</div><div class="c-depts">'+dChips+'</div>':'')+
     '</div>';
   }).join('') || '<div style="text-align:center;color:var(--muted);padding:24px">Ni intervencij za izbrani filter.</div>';
 
