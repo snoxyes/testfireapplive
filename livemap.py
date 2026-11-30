@@ -582,6 +582,8 @@ a{color:var(--cyan);text-decoration:none}
 .cat-pin{position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center}
 .cat-pin .c-halo{position:absolute;width:36px;height:36px;border-radius:50%;opacity:.35}
 .cat-pin.pulse .c-halo{animation:radar 1.8s ease-out infinite}
+.cat-pin.pulse .c-core{animation:breathe 1.8s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
 .cat-pin .c-core{position:relative;width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 3px 12px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;color:#fff}
 .conn{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;
  background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.28);white-space:nowrap}
@@ -1572,10 +1574,10 @@ function renderCombo(){
   }
   for(const it of all){
     if(it.lat == null || it.lon == null) continue;
-    if(it.source === 'FireApp' && it.closed) continue;
     const a = ageFromTe(it.te);
+    if(a != null && a > 10800) continue;
     const cat = classifyCategory(it.text);
-    const isPulse = !it.closed && (a == null || a <= 1800);
+    const isPulse = (a == null || a <= 1800);
     const icon = L.divIcon({
       className:'',
       html:'<div class="cat-pin'+(isPulse?' pulse':'')+'"><span class="c-halo" style="background:'+cat.col+'"></span><span class="c-core" style="background:'+cat.col+'">'+cat.svg+'</span></div>',
