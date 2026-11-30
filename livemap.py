@@ -527,11 +527,9 @@ PAGE = r"""<!doctype html><html lang="sl"><head><meta charset="utf-8">
 html,body,#map{height:100%;margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 a{color:var(--cyan);text-decoration:none}
 
-/* Top Command Bar (Floating Glass) */
-#top{position:absolute;top:10px;left:12px;right:12px;height:60px;z-index:1200;display:flex;align-items:center;gap:10px;
- padding:0 14px;background:linear-gradient(180deg,rgba(12,18,32,.90),rgba(8,13,24,.84));border-radius:16px;
- border:1px solid rgba(148,163,184,.18);box-shadow:0 16px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07);
- backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+/* Top Command Bar (Docked) */
+#top{position:absolute;top:0;left:0;right:0;height:64px;z-index:1200;display:flex;align-items:center;gap:10px;
+ padding:0 16px;background:#070b14;border-bottom:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.45)}
 #brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.3px;font-size:15.5px;white-space:nowrap}
 .brand-emblem{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,rgba(255,59,92,.24),rgba(245,158,11,.14));border:1px solid rgba(255,59,92,.45);display:flex;align-items:center;justify-content:center;color:var(--accent);box-shadow:0 0 16px rgba(255,59,92,.22)}
 #brand .sub{color:var(--muted);font-weight:700;font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:rgba(148,163,184,.1)}
@@ -541,9 +539,10 @@ a{color:var(--cyan);text-decoration:none}
 .sw-btn{padding:5px 10px;border-radius:7px;border:none;background:transparent;color:var(--muted);font-size:11.5px;font-weight:700;cursor:pointer;transition:all .15s;white-space:nowrap}
 .sw-btn:hover{color:#fff}
 .sw-btn.on{background:var(--cyan);color:#05080f}
-#eaView{position:absolute;top:76px;left:12px;right:12px;bottom:12px;z-index:1180;display:none;border-radius:16px;overflow:hidden;border:1px solid var(--line2);box-shadow:var(--shadow);background:#0b1120}
+#eaView{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1180;display:none;background:#0b1120}
 #eaView iframe{width:100%;height:100%;border:0;display:block}
-#comboView{position:absolute;top:72px;left:0;right:0;bottom:0;z-index:1170;display:block;overflow-y:auto;padding:12px 16px 28px;background:var(--bg)}
+#comboView{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1170;display:block;overflow-y:auto;padding:16px 20px 32px;background:var(--bg)}
+.combo-inner{max-width:1520px;margin:0 auto}
 #comboMapWrap{position:relative;height:56vh;min-height:340px;max-height:600px;width:100%;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,.22);box-shadow:0 20px 48px rgba(0,0,0,.55);background:#060a11}
 #comboMap{width:100%;height:100%}
 #comboOverlay{position:absolute;top:12px;right:12px;z-index:1000;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;
@@ -601,9 +600,9 @@ a{color:var(--cyan);text-decoration:none}
 #clock{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:700;font-size:12.5px;color:var(--txt);padding:7px 11px;
  border-radius:10px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
 
-/* Main Workspace (Full-bleed map behind floating panels) */
-#wrap{position:absolute;top:0;left:0;right:0;bottom:0}
-#side{position:absolute;top:82px;left:12px;bottom:12px;width:392px;z-index:1100;display:flex;flex-direction:column;
+/* Main Workspace (Below Top Bar) */
+#wrap{position:absolute;top:64px;left:0;right:0;bottom:0}
+#side{position:absolute;top:12px;left:12px;bottom:12px;width:392px;z-index:1100;display:flex;flex-direction:column;
  background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:18px;
  box-shadow:0 20px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
  backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);transition:transform .25s ease,opacity .2s ease;overflow:hidden}
@@ -678,7 +677,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 #empty{padding:28px 16px;color:var(--muted);text-align:center;font-size:12.5px}
 
 /* Right Detail Inspector Drawer */
-#detail{position:absolute;top:134px;right:12px;bottom:60px;width:348px;z-index:1080;display:flex;flex-direction:column;
+#detail{position:absolute;top:64px;right:12px;bottom:56px;width:348px;z-index:1080;display:flex;flex-direction:column;
  background:var(--panel);border:1px solid rgba(148,163,184,.18);border-radius:18px;
  box-shadow:0 20px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
  backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
@@ -714,7 +713,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 #toast button:hover{background:rgba(255,255,255,.28)}
 
 /* Map Controls & Overlays */
-#basemapBar{position:absolute;top:82px;right:12px;z-index:1050;display:flex;gap:4px;padding:4px;border-radius:12px;
+#basemapBar{position:absolute;top:12px;right:12px;z-index:1050;display:flex;gap:4px;padding:4px;border-radius:12px;
  background:var(--panel);border:1px solid rgba(148,163,184,.18);box-shadow:var(--shadow);backdrop-filter:blur(16px)}
 .bm-btn{padding:6px 11px;border-radius:8px;border:none;background:transparent;color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer;transition:all .15s}
 .bm-btn:hover{color:#fff;background:rgba(148,163,184,.12)}
@@ -791,7 +790,8 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   #detail{width:300px}
 }
 @media(max-width:640px){
-  #top{top:8px;left:8px;right:8px;height:52px;padding:0 10px;gap:6px;border-radius:14px}
+  #top{height:54px;padding:0 10px;gap:6px}
+  #wrap{top:54px}
   #brand{font-size:14px;gap:7px}
   #brand .sub,#connPill,#clock{display:none}
   .chips{gap:5px}
@@ -802,7 +802,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   .chip .ic,.hide-sm{display:none}
   #btnFit{padding:6px 8px;font-size:11px}
   #btnSide{padding:6px 9px;font-size:11px}
-  #basemapBar{top:68px;right:8px}
+  #basemapBar{top:10px;right:8px}
   .bm-btn{padding:6px 9px;font-size:11px}
   #side{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:56%;border-radius:20px}
   body.side-collapsed #side{transform:translateY(calc(100% + 24px))}
@@ -812,8 +812,8 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
   .filter-row::-webkit-scrollbar,.layers-bar::-webkit-scrollbar{display:none}
   #detail{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:auto;max-height:52%;border-radius:20px;z-index:1150;transform:translateY(calc(100% + 24px))}
   #detail.open{transform:translateY(0)}
-  #eaView{top:66px;left:6px;right:6px;bottom:6px;border-radius:14px}
-  #comboView{top:62px;padding:8px 8px 24px}
+  #eaView{top:0;left:0;right:0;bottom:0;border-radius:0}
+  #comboView{top:0;padding:10px 10px 24px}
   #comboMapWrap{height:44vh;min-height:260px;border-radius:16px}
   #comboPanel{margin-top:12px;border-radius:16px}
   #cq{width:100%!important;margin-left:0!important}
@@ -931,7 +931,8 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
 
   <div id="map"></div>
   <div id="comboView">
-    <div id="comboMapWrap">
+    <div class="combo-inner">
+      <div id="comboMapWrap">
       <div id="comboMap"></div>
       <div id="comboOverlay">
         <span id="cLiveBadge" style="color:#ff8da1">● 0 aktivnih</span>
@@ -949,6 +950,7 @@ select#sortSel{background:rgba(6,10,17,.75);color:var(--txt);border:1px solid va
         <span id="cCnt" style="font-size:11px;color:var(--muted);font-family:var(--mono)">0</span>
       </div>
       <div class="c-list scroll" id="cBody"></div>
+    </div>
     </div>
   </div>
   <div id="eaView"><iframe id="eaFrame"></iframe></div>
