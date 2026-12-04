@@ -1,0 +1,2 @@
+# Seznam HTTP/HTTPS proxyjev (po en na vrstico, npr. http://ip:port)
+# Če je prazno ali proxyji odpovedo, sistem samodejno pridobi javne proxyje v ozadju.

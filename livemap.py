@@ -23,7 +23,7 @@ USAGE
 READ-ONLY. Feed times are Europe/Ljubljana local; ages are computed in the browser
 from absolute epochs. The interventions panel uses the same read-only data source.
 """
-import argparse, csv, json, re, ssl, threading, time, urllib.request, urllib.parse
+import argparse, csv, json, os, re, ssl, threading, time, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -53,11 +53,148 @@ def local_epoch(tstr):
     except Exception:
         return None
 
+# ---------------- Proxy Manager (samodejni preklop) ----------------
+class ProxyManager:
+    def __init__(self, proxy_file=None):
+        self.lock = threading.Lock()
+        self.proxies = []
+        self.active_proxy = None
+        self.direct_fail_until = 0.0
+        self.last_refresh = 0.0
+        self._load_initial(proxy_file)
+
+    def _norm(self, p):
+        p = (p or "").strip()
+        if not p or p.startswith("#"):
+            return None
+        if "://" not in p:
+            p = "http://" + p
+        return p
+
+    def _load_initial(self, proxy_file):
+        env_p = os.environ.get("UPSTREAM_PROXIES", "")
+        for part in env_p.split(","):
+            np = self._norm(part)
+            if np and np not in self.proxies:
+                self.proxies.append(np)
+        if proxy_file and os.path.exists(proxy_file):
+            try:
+                with open(proxy_file, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        np = self._norm(line)
+                        if np and np not in self.proxies:
+                            self.proxies.append(np)
+            except Exception:
+                pass
+
+    def refresh_public_proxies(self):
+        now = time.time()
+        with self.lock:
+            if now - self.last_refresh < 600:
+                return
+            self.last_refresh = now
+        url = "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=all&ssl=all&anonymity=all"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            body = urllib.request.urlopen(req, timeout=8, context=CTX).read().decode("utf-8", "ignore")
+            added = []
+            for line in body.splitlines():
+                np = self._norm(line)
+                if np:
+                    added.append(np)
+            if added:
+                with self.lock:
+                    for np in added[:40]:
+                        if np not in self.proxies:
+                            self.proxies.append(np)
+        except Exception:
+            pass
+
+    def _open_via_proxy(self, req, proxy_url, timeout):
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}),
+            urllib.request.HTTPSHandler(context=CTX),
+        )
+        return opener.open(req, timeout=timeout)
+
+    def open(self, req, timeout=15):
+        now = time.time()
+        with self.lock:
+            cur_proxy = self.active_proxy
+            try_direct = (cur_proxy is None) or (now >= self.direct_fail_until)
+
+        if try_direct:
+            try:
+                resp = urllib.request.urlopen(req, timeout=timeout, context=CTX)
+                with self.lock:
+                    self.active_proxy = None
+                    self.direct_fail_until = 0.0
+                return resp
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 500, 502, 503, 504):
+                    raise
+                with self.lock:
+                    self.direct_fail_until = time.time() + 300
+            except Exception:
+                with self.lock:
+                    self.direct_fail_until = time.time() + 300
+
+        with self.lock:
+            if not self.proxies:
+                pass
+            cands = []
+            if cur_proxy and cur_proxy in self.proxies:
+                cands.append(cur_proxy)
+            for p in self.proxies:
+                if p not in cands:
+                    cands.append(p)
+        if not cands:
+            self.refresh_public_proxies()
+            with self.lock:
+                cands = list(self.proxies)
+
+        last_err = None
+        for p in cands[:8]:
+            try:
+                resp = self._open_via_proxy(req, p, min(timeout, 8))
+                with self.lock:
+                    self.active_proxy = p
+                return resp
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 500, 502, 503, 504):
+                    with self.lock:
+                        self.active_proxy = p
+                    raise
+                last_err = e
+            except Exception as e:
+                last_err = e
+            with self.lock:
+                if p in self.proxies:
+                    self.proxies.remove(p)
+                    self.proxies.append(p)
+                if self.active_proxy == p:
+                    self.active_proxy = None
+
+        if len(cands) < 5:
+            threading.Thread(target=self.refresh_public_proxies, daemon=True).start()
+        if last_err:
+            raise last_err
+        return urllib.request.urlopen(req, timeout=timeout, context=CTX)
+
+    def status(self):
+        with self.lock:
+            if self.active_proxy:
+                short = self.active_proxy.replace("http://", "").replace("https://", "")
+                return {"mode": "proxy", "active": short, "pool": len(self.proxies)}
+            return {"mode": "direct", "active": None, "pool": len(self.proxies)}
+
+PROXY_MGR = ProxyManager(os.path.join(os.path.dirname(os.path.abspath(__file__)), "proxies.txt"))
+
 # ---------------- GPS feed ----------------
 def feed(monA, timeout=20):
     data = urllib.parse.urlencode({"dID": monA, "skupina": "888888"}).encode()
     req = urllib.request.Request(FEED_URL, data=data, headers=HDR)
-    body = urllib.request.urlopen(req, timeout=timeout, context=CTX).read().decode("utf-8", "ignore")
+    body = PROXY_MGR.open(req, timeout=timeout).read().decode("utf-8", "ignore")
     return json.loads(body) if body.strip() else {}
 
 def norm_dept(i, dep, d):
@@ -109,7 +246,7 @@ def leak(subq, timeout=22):
     data = urllib.parse.urlencode({"dID": "245", "skupina": "1 AND " + expr}).encode()
     try:
         req = urllib.request.Request(FEED_URL, data=data, headers=HDR)
-        body = urllib.request.urlopen(req, timeout=timeout, context=CTX).read().decode("utf-8", "ignore")
+        body = PROXY_MGR.open(req, timeout=timeout).read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "ignore")
     except Exception:
@@ -154,7 +291,7 @@ def geocode_si(addr):
             {"format": "json", "limit": 1, "countrycodes": "si", "q": q}
         )
         req = urllib.request.Request(url, headers={"User-Agent": "FireAppLiveMap/1.0"})
-        body = urllib.request.urlopen(req, timeout=5, context=CTX).read().decode("utf-8", "ignore")
+        body = PROXY_MGR.open(req, timeout=5).read().decode("utf-8", "ignore")
         arr = json.loads(body) if body.strip() else []
         if arr:
             lat, lon = float(arr[0]["lat"]), float(arr[0]["lon"])
@@ -360,6 +497,61 @@ EA_DEPTS = {
 EA_URL = "https://us-central1-emergencyassist-net.cloudfunctions.net/getDepartmentOpenLocations"
 EA_LOCK = threading.Lock()
 EA_IV = {"data": [], "ts": 0}
+FB_DEPTS = {}
+EA_HISTORY = {}
+EA_HIST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ea_history.json")
+
+def load_extra_data(base_dir):
+    dep_path = os.path.join(base_dir, "departmaji.json")
+    if os.path.exists(dep_path):
+        try:
+            with open(dep_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw_d = json.load(f)
+            if isinstance(raw_d, dict):
+                for fb_key, val in raw_d.items():
+                    if not isinstance(val, dict):
+                        continue
+                    cfg = val.get("configuration") or {}
+                    loc = cfg.get("location") or {}
+                    name = clean(cfg.get("name") or "")
+                    addr = clean(cfg.get("address") or "")
+                    lat = loc.get("latitude")
+                    lon = loc.get("longitude")
+                    try:
+                        lat = float(lat) if lat is not None else None
+                        lon = float(lon) if lon is not None else None
+                    except Exception:
+                        lat = lon = None
+                    FB_DEPTS[fb_key] = {"name": name, "address": addr, "lat": lat, "lon": lon}
+                    uc = val.get("uzrsConnection") or {}
+                    if isinstance(uc, dict):
+                        ezr = uc.get("ezrId")
+                        if ezr is not None:
+                            try:
+                                ezr_int = int(str(ezr).strip())
+                                if ezr_int > 0 and ezr_int not in EA_DEPTS and name:
+                                    EA_DEPTS[ezr_int] = name
+                            except Exception:
+                                pass
+        except Exception as e:
+            print(f"[warn] departmaji.json load error: {e}")
+
+    hist_path = os.path.join(base_dir, "ea_history.json")
+    if os.path.exists(hist_path):
+        try:
+            with open(hist_path, "r", encoding="utf-8", errors="ignore") as f:
+                arr = json.load(f)
+            if isinstance(arr, list):
+                cutoff = time.time() - 172800
+                with EA_LOCK:
+                    for it in arr:
+                        if isinstance(it, dict) and it.get("id"):
+                            te = it.get("te")
+                            if te is None or te >= cutoff:
+                                EA_HISTORY[it["id"]] = it
+                    EA_IV["data"] = sorted(EA_HISTORY.values(), key=lambda x: x.get("te") or 0, reverse=True)
+        except Exception as e:
+            print(f"[warn] ea_history.json load error: {e}")
 
 def _iso_epoch(s):
     if not s: return None
@@ -380,7 +572,7 @@ def fetch_ea_interventions():
                 data=json.dumps({"data": {"ezrId": str(ezr_id)}}).encode("utf-8"),
                 headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
             )
-            body = urllib.request.urlopen(req, timeout=12, context=CTX).read().decode("utf-8", "ignore")
+            body = PROXY_MGR.open(req, timeout=12).read().decode("utf-8", "ignore")
             res = json.loads(body).get("result")
             if isinstance(res, dict):
                 locs = (res.get("data") or {}).get("value") or res.get("locations") or res.get("lokacije") or []
@@ -413,23 +605,48 @@ def fetch_ea_interventions():
                     "closed": closed,
                     "status": "Zaključeno (ReCO)" if closed else "Aktivna"
                 })
-            return out
+            return True, out
         except Exception:
-            return []
-    seen = set(); merged = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for chunk in ex.map(_one, EA_DEPTS.items()):
+            return False, []
+    seen = set(); merged = []; ok_cnt = 0
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for ok, chunk in ex.map(_one, EA_DEPTS.items()):
+            if ok:
+                ok_cnt += 1
             for it in chunk:
                 if it["id"] in seen: continue
                 seen.add(it["id"]); merged.append(it)
     merged.sort(key=lambda x: x.get("te") or 0, reverse=True)
-    return merged
+    return merged, ok_cnt
 
 def ea_loop():
     while True:
         try:
-            items = fetch_ea_interventions()
-            with EA_LOCK: EA_IV["data"] = items; EA_IV["ts"] = time.time()
+            items, ok_cnt = fetch_ea_interventions()
+            if ok_cnt > 0:
+                now = time.time()
+                cutoff = now - 172800
+                active_ids = {it["id"] for it in items}
+                with EA_LOCK:
+                    for it in items:
+                        EA_HISTORY[it["id"]] = it
+                    for eid, prev in list(EA_HISTORY.items()):
+                        te = prev.get("te")
+                        if te is not None and te < cutoff:
+                            del EA_HISTORY[eid]
+                        elif eid not in active_ids and not prev.get("closed"):
+                            prev["closed"] = True
+                            prev["status"] = "Zaključeno"
+                    merged_hist = sorted(EA_HISTORY.values(), key=lambda x: x.get("te") or 0, reverse=True)
+                    EA_IV["data"] = merged_hist
+                    EA_IV["ts"] = now
+                try:
+                    tmp = EA_HIST_PATH + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(merged_hist, f, ensure_ascii=False)
+                    os.replace(tmp, EA_HIST_PATH)
+                except Exception:
+                    pass
         except Exception:
             pass
         time.sleep(60)
@@ -480,6 +697,7 @@ class Handler(BaseHTTPRequestHandler):
             with EA_LOCK:
                 ea = list(EA_IV["data"])
             payload = {"now": now, "cycle": cyc,
+                       "proxy_status": PROXY_MGR.status(),
                        "stats": {"departments": len(snap), "updated": updated, "units": units,
                                  "tracks": tracks, "active_depts": active,
                                  "interventions": len(iv), "iv_age": int(now - ivts) if ivts else None},
@@ -1696,7 +1914,9 @@ async function poll(){
         }
       }
     }
-    $('connPill').classList.remove('err'); $('connTxt').textContent = 'Povezano';
+    $('connPill').classList.remove('err');
+    const ps = d.proxy_status;
+    $('connTxt').textContent = (ps && ps.mode === 'proxy') ? 'Povezano (Proxy)' : 'Povezano';
     renderAll();
   }catch(e){
     $('connPill').classList.add('err'); $('connTxt').textContent = 'Brez povezave';
@@ -1856,6 +2076,8 @@ def main():
         depts = [d for d in depts if d["did"] in want]
     if args.limit:
         depts = depts[:args.limit]
+
+    load_extra_data(os.path.dirname(os.path.abspath(__file__)))
 
     global POLLER
     POLLER = Poller(depts, workers=max(1, args.poll_workers), cycle=max(5, args.cycle), rate=max(1, args.rate))
